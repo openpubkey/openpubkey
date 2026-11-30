@@ -117,6 +117,16 @@ func NewFromCompact(pktCom []byte) (*PKToken, error) {
 			return nil, err
 		}
 	}
+
+	// Same requirements as UnmarshalJSON: a PK Token without an OP or CIC
+	// signature would leave pkt.Op or pkt.Cic nil.
+	if pkt.Op == nil {
+		return nil, fmt.Errorf(`at least one signature of type "oidc" or "oidc_gq" is required`)
+	}
+	if pkt.Cic == nil {
+		return nil, fmt.Errorf(`at least one signature of type "cic" is required`)
+	}
+
 	pkt.FreshIDToken = freshIDToken
 	return pkt, nil
 }
@@ -263,6 +273,9 @@ func (p *PKToken) ProviderAlgorithm() (jose.KeyAlgorithm, bool) {
 }
 
 func (p *PKToken) GetCicValues() (*clientinstance.Claims, error) {
+	if p.Cic == nil {
+		return nil, fmt.Errorf("PK Token has no CIC signature")
+	}
 	cicMap, err := jwx.HeadersAsMap(p.Cic.ProtectedHeaders())
 	if err != nil {
 		return nil, fmt.Errorf("converting cic headers to map: %w", err)
@@ -340,6 +353,13 @@ func (p *PKToken) UnmarshalJSON(data []byte) error {
 	var parsed jws.Message
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		return err
+	}
+	// rawJws only reads the general JWS JSON serialization ("signatures"
+	// array), while jws.Message also accepts the flattened form (top-level
+	// "protected"/"signature"). The loop below indexes rawJws.Signatures with
+	// the index of parsed.Signatures(), so both must hold the same signatures.
+	if len(rawJws.Signatures) != len(parsed.Signatures()) {
+		return fmt.Errorf(`pk token must use the general JWS JSON serialization with a "signatures" array`)
 	}
 
 	p.Payload = parsed.Payload() // base64 decoded
