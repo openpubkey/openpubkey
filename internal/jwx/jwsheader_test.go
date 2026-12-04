@@ -41,6 +41,14 @@ func TestHeadersAsMap(t *testing.T) {
 			expectedError: false,
 		},
 		{
+			name: "nil headers",
+			setupHeaders: func() jws.Headers {
+				return nil
+			},
+			expectedMap:   map[string]any{},
+			expectedError: false,
+		},
+		{
 			name: "single header",
 			setupHeaders: func() jws.Headers {
 				headers := jws.NewHeaders()

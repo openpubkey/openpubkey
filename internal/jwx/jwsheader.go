@@ -24,6 +24,9 @@ import (
 
 func HeadersAsMap(headers jws.Headers) (map[string]any, error) {
 	headersMap := make(map[string]any)
+	if headers == nil {
+		return headersMap, nil
+	}
 	for _, key := range headers.Keys() {
 		var value any
 		if err := headers.Get(key, &value); err != nil {

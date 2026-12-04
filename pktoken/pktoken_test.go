@@ -399,6 +399,128 @@ func TestAtJWTTokenType(t *testing.T) {
 	})
 }
 
+// TestNewFromCompactRequiresOpAndCic checks that NewFromCompact applies the
+// same signature count rules as UnmarshalJSON, so a compact PK Token that
+// lacks the OP or the CIC token is rejected instead of yielding a PKToken
+// with a nil Op or Cic.
+func TestNewFromCompactRequiresOpAndCic(t *testing.T) {
+	payload := `{"iss":"mockIssuer","sub":"1234567890","aud":"testAud"}`
+	opProtected := `{"alg":"RS256","typ":"JWT"}`
+	opNoTypProtected := `{"alg":"RS256"}`
+	cicProtected := `{"alg":"ES256","rz":"872c6399f440d80a8c28935d8dd84da13ecdfc8e99b3dfbf92bdf1a3133a0b5e","typ":"CIC","upk":{"alg":"ES256","crv":"P-256","kty":"EC","x":"1UxCtDCjyb0bSz9P815sMTqGjSdF2u-sYk0egy4yigs","y":"0qQnHkOLMyQY5WwnpjaFO2TzGCtq_nFg10fI16LcexE"}}`
+
+	testCases := []struct {
+		name   string
+		tokens [][]byte
+		expErr string
+	}{
+		{name: "OP token only",
+			tokens: [][]byte{BuildToken(opProtected, payload, "fakeSignature OP")},
+			expErr: `at least one signature of type "cic" is required`,
+		},
+		{name: "OP token without typ only",
+			tokens: [][]byte{BuildToken(opNoTypProtected, payload, "fakeSignature OP")},
+			expErr: `at least one signature of type "cic" is required`,
+		},
+		{name: "CIC token only",
+			tokens: [][]byte{BuildToken(cicProtected, payload, "fakeSignature")},
+			expErr: `at least one signature of type "oidc" or "oidc_gq" is required`,
+		},
+		{name: "OP and CIC tokens",
+			tokens: [][]byte{
+				BuildToken(opProtected, payload, "fakeSignature OP"),
+				BuildToken(cicProtected, payload, "fakeSignature"),
+			},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			pktCom, err := pktoken.CompactPKToken(tc.tokens, nil)
+			require.NoError(t, err)
+
+			pkt, err := pktoken.NewFromCompact(pktCom)
+			if tc.expErr != "" {
+				require.ErrorContains(t, err, tc.expErr)
+				require.Nil(t, pkt)
+			} else {
+				require.NoError(t, err)
+				require.NotNil(t, pkt.Op)
+				require.NotNil(t, pkt.Cic)
+				_, err = pkt.GetCicValues()
+				require.NoError(t, err)
+			}
+		})
+	}
+
+	t.Run("GetCicValues without CIC signature", func(t *testing.T) {
+		pkt := &pktoken.PKToken{}
+		require.NoError(t, pkt.AddSignature(BuildToken(opProtected, payload, "fakeSignature OP"), pktoken.OIDC))
+		_, err := pkt.GetCicValues()
+		require.ErrorContains(t, err, "no CIC signature")
+	})
+}
+
+// TestUnmarshalJSONFlattenedJWS checks that UnmarshalJSON returns an error,
+// instead of panicking, when given the flattened JWS JSON serialization
+// (top-level "protected"/"signature"), which jws.Message accepts but the
+// "signatures" array that UnmarshalJSON indexes does not contain.
+func TestUnmarshalJSONFlattenedJWS(t *testing.T) {
+	b64 := func(s string) string { return string(util.Base64EncodeForJWT([]byte(s))) }
+	payload := b64(`{"iss":"mockIssuer"}`)
+	opProtected := b64(`{"alg":"RS256"}`)
+	cicProtected := b64(`{"alg":"ES256","typ":"CIC"}`)
+	sig := b64("fakeSignature")
+
+	testCases := []struct {
+		name string
+		json string
+	}{
+		{name: "flattened OP",
+			json: `{"payload":"` + payload + `","protected":"` + opProtected + `","signature":"` + sig + `"}`},
+		{name: "flattened OP with empty signatures array",
+			json: `{"payload":"` + payload + `","protected":"` + opProtected + `","signature":"` + sig + `","signatures":[]}`},
+		{name: "flattened OP with unprotected header",
+			json: `{"payload":"` + payload + `","protected":"` + opProtected + `","header":{},"signature":"` + sig + `"}`},
+		{name: "flattened CIC",
+			json: `{"payload":"` + payload + `","protected":"` + cicProtected + `","signature":"` + sig + `"}`},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var pkt pktoken.PKToken
+			require.NotPanics(t, func() {
+				err := json.Unmarshal([]byte(tc.json), &pkt)
+				require.ErrorContains(t, err, "general JWS JSON serialization")
+			})
+		})
+	}
+
+	generalCases := []struct {
+		name      string
+		opHeader  string
+		cicHeader string
+	}{
+		{name: "general serialization without unprotected headers"},
+		{name: "general serialization with empty unprotected headers", opHeader: `"header":{},`, cicHeader: `"header":{},`},
+		{name: "general serialization with null unprotected header on OP", opHeader: `"header":null,`},
+		{name: "general serialization with null unprotected header on CIC", cicHeader: `"header":null,`},
+		{name: "general serialization with null unprotected headers", opHeader: `"header":null,`, cicHeader: `"header":null,`},
+	}
+	for _, tc := range generalCases {
+		t.Run(tc.name, func(t *testing.T) {
+			generalJSON := `{"payload":"` + payload + `","signatures":[` +
+				`{"protected":"` + opProtected + `",` + tc.opHeader + `"signature":"` + sig + `"},` +
+				`{"protected":"` + cicProtected + `",` + tc.cicHeader + `"signature":"` + sig + `"}]}`
+			var pkt pktoken.PKToken
+			require.NotPanics(t, func() {
+				require.NoError(t, json.Unmarshal([]byte(generalJSON), &pkt))
+			})
+			require.NotNil(t, pkt.Op)
+			require.NotNil(t, pkt.Cic)
+			require.Equal(t, opProtected+"."+payload+"."+sig, string(pkt.OpToken))
+		})
+	}
+}
+
 func BuildToken(protected string, payload string, sig string) []byte {
 	return util.JoinJWTSegments(
 		util.Base64EncodeForJWT([]byte(protected)),
