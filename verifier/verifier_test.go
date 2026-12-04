@@ -404,9 +404,12 @@ func TestCICSignature(t *testing.T) {
 		commitType        providers.CommitType
 		correctCicSig     bool
 		skipClientIDCheck bool
+		dropCic           bool
 	}{
 		{name: "happy case", expError: "", commitType: providers.CommitTypesEnum.NONCE_CLAIM,
 			correctCicSig: true, skipClientIDCheck: false},
+		{name: "no cic signature", expError: sigFailure, commitType: providers.CommitTypesEnum.NONCE_CLAIM,
+			correctCicSig: true, skipClientIDCheck: false, dropCic: true},
 		{name: "bad sig: nonce", expError: sigFailure, commitType: providers.CommitTypesEnum.NONCE_CLAIM,
 			correctCicSig: false, skipClientIDCheck: false},
 		{name: "bad sig: aud", expError: sigFailure, commitType: providers.CommitTypesEnum.AUD_CLAIM,
@@ -438,6 +441,9 @@ func TestCICSignature(t *testing.T) {
 			}
 			pkt, backendMock, err := pktoken_mocks.GenerateMockPKTokenWithOpts(t, cicSigner, alg, idtTemplate, tokenOpts)
 			require.NoError(t, err)
+			if tc.dropCic {
+				pkt.Cic = nil
+			}
 			pktVerifier, err := verifier.New(providers.NewProviderVerifier(idtTemplate.Issuer,
 				providers.ProviderVerifierOpts{
 					ClientID:          clientID,

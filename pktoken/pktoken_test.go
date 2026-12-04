@@ -494,16 +494,31 @@ func TestUnmarshalJSONFlattenedJWS(t *testing.T) {
 		})
 	}
 
-	t.Run("general serialization still accepted", func(t *testing.T) {
-		generalJSON := `{"payload":"` + payload + `","signatures":[` +
-			`{"protected":"` + opProtected + `","signature":"` + sig + `"},` +
-			`{"protected":"` + cicProtected + `","signature":"` + sig + `"}]}`
-		var pkt pktoken.PKToken
-		require.NoError(t, json.Unmarshal([]byte(generalJSON), &pkt))
-		require.NotNil(t, pkt.Op)
-		require.NotNil(t, pkt.Cic)
-		require.Equal(t, opProtected+"."+payload+"."+sig, string(pkt.OpToken))
-	})
+	generalCases := []struct {
+		name      string
+		opHeader  string
+		cicHeader string
+	}{
+		{name: "general serialization without unprotected headers"},
+		{name: "general serialization with empty unprotected headers", opHeader: `"header":{},`, cicHeader: `"header":{},`},
+		{name: "general serialization with null unprotected header on OP", opHeader: `"header":null,`},
+		{name: "general serialization with null unprotected header on CIC", cicHeader: `"header":null,`},
+		{name: "general serialization with null unprotected headers", opHeader: `"header":null,`, cicHeader: `"header":null,`},
+	}
+	for _, tc := range generalCases {
+		t.Run(tc.name, func(t *testing.T) {
+			generalJSON := `{"payload":"` + payload + `","signatures":[` +
+				`{"protected":"` + opProtected + `",` + tc.opHeader + `"signature":"` + sig + `"},` +
+				`{"protected":"` + cicProtected + `",` + tc.cicHeader + `"signature":"` + sig + `"}]}`
+			var pkt pktoken.PKToken
+			require.NotPanics(t, func() {
+				require.NoError(t, json.Unmarshal([]byte(generalJSON), &pkt))
+			})
+			require.NotNil(t, pkt.Op)
+			require.NotNil(t, pkt.Cic)
+			require.Equal(t, opProtected+"."+payload+"."+sig, string(pkt.OpToken))
+		})
+	}
 }
 
 func BuildToken(protected string, payload string, sig string) []byte {

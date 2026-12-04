@@ -118,8 +118,7 @@ func NewFromCompact(pktCom []byte) (*PKToken, error) {
 		}
 	}
 
-	// Same requirements as UnmarshalJSON: a PK Token without an OP or CIC
-	// signature would leave pkt.Op or pkt.Cic nil.
+	// A PK Token without an OP or CIC signature would leave pkt.Op or pkt.Cic nil.
 	if pkt.Op == nil {
 		return nil, fmt.Errorf(`at least one signature of type "oidc" or "oidc_gq" is required`)
 	}
