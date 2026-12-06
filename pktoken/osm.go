@@ -31,6 +31,7 @@ type Options struct {
 	Typ string // Override for the expected typ value
 }
 
+// OptionFunc configures Options for signed-message verification.
 type OptionFunc func(*Options)
 
 // WithTyp sets a custom typ value for verification
