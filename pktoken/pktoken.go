@@ -36,6 +36,7 @@ import (
 	_ "golang.org/x/crypto/sha3"
 )
 
+// SignatureType identifies the role of a signature in a PK Token.
 type SignatureType string
 
 const (
@@ -45,8 +46,10 @@ const (
 	COS    SignatureType = "COS"
 )
 
+// Signature is a parsed JSON Web Signature from a PK Token.
 type Signature = jws.Signature
 
+// PKToken contains the decoded payload and provider, client-instance, and optional cosigner signatures.
 type PKToken struct {
 	raw []byte // the original, raw representation of the object
 
@@ -262,6 +265,8 @@ func (p *PKToken) AddSignature(token []byte, sigType SignatureType) error {
 	return nil
 }
 
+// ProviderAlgorithm returns the algorithm from the provider signature's protected headers.
+// The boolean is false when the algorithm cannot be read or converted.
 func (p *PKToken) ProviderAlgorithm() (jose.KeyAlgorithm, bool) {
 	var alg jwa.SignatureAlgorithm
 	err := p.Op.ProtectedHeaders().Get(jws.AlgorithmKey, &alg)
@@ -271,6 +276,7 @@ func (p *PKToken) ProviderAlgorithm() (jose.KeyAlgorithm, bool) {
 	return jwx.ToJoseAlgorithm(alg), true
 }
 
+// GetCicValues parses the client-instance claims from the CIC signature's protected headers.
 func (p *PKToken) GetCicValues() (*clientinstance.Claims, error) {
 	if p.Cic == nil {
 		return nil, fmt.Errorf("PK Token has no CIC signature")
@@ -282,6 +288,7 @@ func (p *PKToken) GetCicValues() (*clientinstance.Claims, error) {
 	return clientinstance.ParseClaims(cicMap)
 }
 
+// Hash returns the SHA3-256 fingerprint of the serialized PK Token.
 func (p *PKToken) Hash() (string, error) {
 	/*
 		We set the raw variable when unmarshalling from json (the only current string representation of a
@@ -317,6 +324,7 @@ func (p *PKToken) Compact() ([]byte, error) {
 	return CompactPKToken(tokens, p.FreshIDToken)
 }
 
+// MarshalJSON serializes the PK Token as a JWS JSON object.
 func (p *PKToken) MarshalJSON() ([]byte, error) {
 	rawJws := oidc.Jws{
 		Payload:    string(util.Base64EncodeForJWT(p.Payload)),
@@ -344,6 +352,7 @@ func (p *PKToken) MarshalJSON() ([]byte, error) {
 	return json.Marshal(rawJws)
 }
 
+// UnmarshalJSON parses a PK Token from its JWS JSON representation.
 func (p *PKToken) UnmarshalJSON(data []byte) error {
 	var rawJws oidc.Jws
 	if err := json.Unmarshal(data, &rawJws); err != nil {
