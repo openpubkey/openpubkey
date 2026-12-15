@@ -266,7 +266,7 @@ func (p *PKToken) AddSignature(token []byte, sigType SignatureType) error {
 }
 
 // ProviderAlgorithm returns the algorithm from the provider signature's protected headers.
-// The boolean is false when the algorithm cannot be read or converted.
+// The boolean is false when the header is missing.
 func (p *PKToken) ProviderAlgorithm() (jose.KeyAlgorithm, bool) {
 	var alg jwa.SignatureAlgorithm
 	err := p.Op.ProtectedHeaders().Get(jws.AlgorithmKey, &alg)
@@ -288,7 +288,7 @@ func (p *PKToken) GetCicValues() (*clientinstance.Claims, error) {
 	return clientinstance.ParseClaims(cicMap)
 }
 
-// Hash returns the SHA3-256 fingerprint of the serialized PK Token.
+// Hash returns the SHA3-256 fingerprint of the serialized PK Token. The fingerprint is base64 rawURLEncoded.
 func (p *PKToken) Hash() (string, error) {
 	/*
 		We set the raw variable when unmarshalling from json (the only current string representation of a
