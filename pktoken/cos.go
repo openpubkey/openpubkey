@@ -21,6 +21,7 @@ import (
 	"fmt"
 )
 
+// CosignerClaims contains the protected-header claims from a cosigner signature.
 type CosignerClaims struct {
 	Issuer      string `json:"iss"`
 	KeyID       string `json:"kid"`
@@ -34,6 +35,7 @@ type CosignerClaims struct {
 	Typ         string `json:"typ"`
 }
 
+// ParseCosignerClaims reads the cosigner protected headers and checks that all required claims are present.
 func (p *PKToken) ParseCosignerClaims() (*CosignerClaims, error) {
 	protected, err := json.Marshal(p.Cos.ProtectedHeaders())
 	if err != nil {
