@@ -596,18 +596,43 @@ func (s *StandardOp) VerifyRefreshedIDToken(ctx context.Context, origIdt []byte,
 		return fmt.Errorf("refreshed ID Token should not be issued before original ID Token: %w", err)
 	}
 
-	options := []rp.Option{}
-	if s.HttpClient != nil {
-		options = append(options, rp.WithHTTPClient(s.HttpClient))
+	return s.verifySignatureAndClaims(ctx, reIdt)
+}
+
+// verifySignatureAndClaims verifies the OP's signature on a refreshed ID Token
+// and its standard claims (issuer, audience, expiry). It finds the OP's public
+// keys the same way VerifyIDToken does, so it uses the JWKS cache if there is one.
+func (s *StandardOp) verifySignatureAndClaims(ctx context.Context, reIdt []byte) error {
+	keySet := &idTokenKeySet{
+		idToken: reIdt,
+		verifier: NewProviderVerifier(s.issuer, ProviderVerifierOpts{
+			DiscoverPublicKey: &s.publicKeyFinder,
+		}),
 	}
-	redirectURI := ""
-	relyingParty, err := rp.NewRelyingPartyOIDC(ctx, s.issuer, s.clientID,
-		s.ClientSecret, redirectURI, s.Scopes, options...)
-	if err != nil {
-		return fmt.Errorf("failed to create RP to verify token: %w", err)
-	}
-	_, err = rp.VerifyIDToken[*oidc.IDTokenClaims](ctx, string(reIdt), relyingParty.IDTokenVerifier())
+	_, err := rp.VerifyIDToken[*oidc.IDTokenClaims](ctx, string(reIdt), rp.NewIDTokenVerifier(s.issuer, s.clientID, keySet))
 	return err
+}
+
+// idTokenKeySet lets zitadel's ID Token verifier check the signature on idToken
+// with our provider verifier.
+type idTokenKeySet struct {
+	idToken  []byte
+	verifier *DefaultProviderVerifier
+}
+
+// VerifySignature verifies idToken rather than parsed, because go-jose can't
+// return the exact bytes that were signed. The caller compares the payload
+// returned here with the claims it checks.
+func (k *idTokenKeySet) VerifySignature(ctx context.Context, parsed *jose.JSONWebSignature) ([]byte, error) {
+	_, alg := oidc.GetKeyIDAndAlg(parsed)
+	if err := k.verifier.verifySignature(ctx, k.idToken, alg); err != nil {
+		return nil, err
+	}
+	_, payloadB64, _, err := simpleoidc.SplitCompact(k.idToken)
+	if err != nil {
+		return nil, err
+	}
+	return util.Base64DecodeForJWT(payloadB64)
 }
 
 // Used to ensure that when casting a string to a []byte, if the string is empty we return a nil []byte instead of a []byte with length 0.

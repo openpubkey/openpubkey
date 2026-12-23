@@ -21,7 +21,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -29,6 +31,7 @@ import (
 	"time"
 
 	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/openpubkey/openpubkey/discover"
 	"github.com/openpubkey/openpubkey/oidc"
 	"github.com/openpubkey/openpubkey/providers/mocks"
 	"github.com/openpubkey/openpubkey/util"
@@ -564,4 +567,128 @@ func TestCallbackHTMLProviderSpecific(t *testing.T) {
 		require.Equal(t, customHTML, opUnwrapped.CallbackHTML,
 			"CallbackHTML should be set correctly from HelloOptions")
 	})
+}
+
+func TestVerifyRefreshedIDTokenJwksCache(t *testing.T) {
+	const issuer = "https://op.example.com"
+	const clientID = "client-id"
+
+	opBackend, err := mocks.NewMockOp(issuer, nil)
+	require.NoError(t, err)
+	opJwks, err := opBackend.MockProviderBackend.GetJwks()
+	require.NoError(t, err)
+	// Has the same key IDs as opBackend but different keys.
+	otherBackend, err := mocks.NewMockOp(issuer, nil)
+	require.NoError(t, err)
+	otherJwks, err := otherBackend.MockProviderBackend.GetJwks()
+	require.NoError(t, err)
+
+	_, userSigner, userAlg := GenCICDeterministic(t, map[string]any{})
+	cnf := map[string]any{"jwk": keyBindingTestJWK(t, userSigner, userAlg)}
+	otherSigner, _, otherRecord := otherBackend.RandomSigningKey()
+	otherCnf := map[string]any{"jwk": keyBindingTestJWK(t, otherSigner, otherRecord.Alg)}
+
+	testCases := []struct {
+		name string
+		// keyBindingOnly cases do not apply to StandardOp.
+		keyBindingOnly bool
+		noCache        bool
+		cachedJwks     []byte
+		opDown         bool
+		signer         *mocks.MockOp
+		audience       string
+		claims         map[string]any
+		wantRequests   int
+		wantErr        string
+	}{
+		// One request is for the discovery document and one for the JWKS.
+		{name: "no cache", noCache: true, wantRequests: 2},
+		{name: "no cache and OP down", noCache: true, opDown: true, wantRequests: 1, wantErr: "failed to fetch fresh JWKS"},
+		{name: "empty cache", wantRequests: 2},
+		{name: "empty cache and OP down", opDown: true, wantRequests: 1, wantErr: "failed to fetch fresh JWKS"},
+		{name: "cached JWKS", cachedJwks: opJwks},
+		{name: "cached JWKS and OP down", cachedJwks: opJwks, opDown: true},
+		{name: "OP rotated its keys", cachedJwks: otherJwks, wantRequests: 2},
+		{name: "OP rotated to new key IDs", cachedJwks: bytes.ReplaceAll(opJwks, []byte("kid-"), []byte("old-kid-")), wantRequests: 2},
+		{name: "signed by another key", cachedJwks: opJwks, signer: otherBackend, wantRequests: 2, wantErr: "signature verification failed"},
+		{name: "wrong audience", cachedJwks: opJwks, audience: "other-client", wantErr: "audience is not valid"},
+		{name: "wrong issuer", cachedJwks: opJwks, claims: map[string]any{"iss": "https://other.example.com"}, wantErr: "different subject"},
+		{name: "expired", cachedJwks: opJwks, claims: map[string]any{"exp": 1}, wantErr: "token has expired"},
+		{name: "bound to another user key", keyBindingOnly: true, cachedJwks: opJwks, claims: map[string]any{"cnf": otherCnf}, wantErr: "different cnf claim"},
+	}
+
+	for _, keyBinding := range []bool{false, true} {
+		issueIDToken := func(t *testing.T, signer *mocks.MockOp, audience string, claims map[string]any) []byte {
+			signingKey, keyID, record := signer.RandomSigningKey()
+			template := mocks.IDTokenTemplate{
+				Issuer:      issuer,
+				Aud:         audience,
+				NoNonce:     true,
+				KeyID:       keyID,
+				Alg:         record.Alg,
+				SigningKey:  signingKey,
+				ExtraClaims: map[string]any{},
+			}
+			if keyBinding {
+				template.ExtraClaims["cnf"] = cnf
+				template.ExtraProtectedClaims = map[string]any{"typ": KEYBOUND_TYP}
+			}
+			maps.Copy(template.ExtraClaims, claims)
+			tokens, err := template.IssueTokens()
+			require.NoError(t, err)
+			return tokens.IDToken
+		}
+
+		for _, tc := range testCases {
+			if tc.keyBindingOnly && !keyBinding {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s (key binding %t)", tc.name, keyBinding), func(t *testing.T) {
+				requests := 0
+				opts := GetDefaultStandardOpOptions(issuer, clientID)
+				opts.HttpClient = &http.Client{
+					Transport: mocks.RoundTripFunc(func(req *http.Request) (*http.Response, error) {
+						requests++
+						if tc.opDown {
+							return nil, errors.New("OP is down")
+						}
+						return opBackend.GetHTTPClient().Transport.RoundTrip(req)
+					}),
+				}
+				if !tc.noCache {
+					cache := discover.NewMapDiscoveryCache()
+					if tc.cachedJwks != nil {
+						require.NoError(t, cache.Write(issuer, tc.cachedJwks))
+					}
+					opts.CacheConfig = discover.DiscoveryCacheConfig{
+						Cache:          cache,
+						StandardMaxAge: time.Hour,
+						FallbackMaxAge: time.Hour,
+					}
+				}
+				var op RefreshableOpenIdProvider = newStandardOpWithOptions(opts)
+				if keyBinding {
+					op = &KeyBindingOp{StandardOp: *newStandardOpWithOptions(opts)}
+				}
+
+				signer, audience := tc.signer, tc.audience
+				if signer == nil {
+					signer = opBackend
+				}
+				if audience == "" {
+					audience = clientID
+				}
+				idToken := issueIDToken(t, opBackend, clientID, nil)
+				refreshedIDToken := issueIDToken(t, signer, audience, tc.claims)
+
+				err := op.VerifyRefreshedIDToken(context.Background(), idToken, refreshedIDToken)
+				if tc.wantErr == "" {
+					require.NoError(t, err)
+				} else {
+					require.ErrorContains(t, err, tc.wantErr)
+				}
+				require.Equal(t, tc.wantRequests, requests)
+			})
+		}
+	}
 }
