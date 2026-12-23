@@ -586,6 +586,7 @@ func TestVerifyRefreshedIDTokenJwksCache(t *testing.T) {
 	_, userSigner, userAlg := GenCICDeterministic(t, map[string]any{})
 	cnf := map[string]any{"jwk": keyBindingTestJWK(t, userSigner, userAlg)}
 	otherSigner, _, otherRecord := otherBackend.RandomSigningKey()
+	otherIssuer := map[string]any{"iss": "https://other.example.com"}
 	otherCnf := map[string]any{"jwk": keyBindingTestJWK(t, otherSigner, otherRecord.Alg)}
 
 	testCases := []struct {
@@ -597,6 +598,7 @@ func TestVerifyRefreshedIDTokenJwksCache(t *testing.T) {
 		opDown         bool
 		signer         *mocks.MockOp
 		audience       string
+		origClaims     map[string]any
 		claims         map[string]any
 		wantRequests   int
 		wantErr        string
@@ -612,7 +614,8 @@ func TestVerifyRefreshedIDTokenJwksCache(t *testing.T) {
 		{name: "OP rotated to new key IDs", cachedJwks: bytes.ReplaceAll(opJwks, []byte("kid-"), []byte("old-kid-")), wantRequests: 2},
 		{name: "signed by another key", cachedJwks: opJwks, signer: otherBackend, wantRequests: 2, wantErr: "signature verification failed"},
 		{name: "wrong audience", cachedJwks: opJwks, audience: "other-client", wantErr: "audience is not valid"},
-		{name: "wrong issuer", cachedJwks: opJwks, claims: map[string]any{"iss": "https://other.example.com"}, wantErr: "different subject"},
+		{name: "issuer differs from original", cachedJwks: opJwks, claims: otherIssuer, wantErr: "different issuers"},
+		{name: "both tokens have wrong issuer", cachedJwks: opJwks, origClaims: otherIssuer, claims: otherIssuer, wantErr: "issuer does not match"},
 		{name: "expired", cachedJwks: opJwks, claims: map[string]any{"exp": 1}, wantErr: "token has expired"},
 		{name: "bound to another user key", keyBindingOnly: true, cachedJwks: opJwks, claims: map[string]any{"cnf": otherCnf}, wantErr: "different cnf claim"},
 	}
@@ -678,7 +681,7 @@ func TestVerifyRefreshedIDTokenJwksCache(t *testing.T) {
 				if audience == "" {
 					audience = clientID
 				}
-				idToken := issueIDToken(t, opBackend, clientID, nil)
+				idToken := issueIDToken(t, opBackend, clientID, tc.origClaims)
 				refreshedIDToken := issueIDToken(t, signer, audience, tc.claims)
 
 				err := op.VerifyRefreshedIDToken(context.Background(), idToken, refreshedIDToken)
