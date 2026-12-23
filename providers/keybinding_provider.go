@@ -23,8 +23,6 @@ import (
 
 	simpleoidc "github.com/openpubkey/openpubkey/oidc"
 	"github.com/openpubkey/openpubkey/pktoken/clientinstance"
-	"github.com/zitadel/oidc/v3/pkg/client/rp"
-	"github.com/zitadel/oidc/v3/pkg/oidc"
 )
 
 // KeyBindingOp configures standardOp to use the OIDC key binding protocol as described in the
@@ -84,23 +82,7 @@ func (r *KeyBindingOp) VerifyRefreshedIDToken(ctx context.Context, origIdt []byt
 		return fmt.Errorf("expected key-bound refreshed ID Token (typ=%s) but got typ=%s", KEYBOUND_TYP, typ)
 	}
 
-	// Verify the OP's signature on the refreshed ID Token, mirroring the
-	// StandardOp refresh verification (StandardOpRefreshable.VerifyRefreshedIDToken).
-	options := []rp.Option{}
-	if r.HttpClient != nil {
-		options = append(options, rp.WithHTTPClient(r.HttpClient))
-	}
-	// The redirect URI is not used when verifying a refreshed token.
-	redirectURI := ""
-	relyingParty, err := rp.NewRelyingPartyOIDC(ctx, r.issuer, r.clientID,
-		r.ClientSecret, redirectURI, r.Scopes, options...)
-	if err != nil {
-		return fmt.Errorf("failed to create RP to verify token: %w", err)
-	}
-	if _, err := rp.VerifyIDToken[*oidc.IDTokenClaims](ctx, string(reIdt), relyingParty.IDTokenVerifier()); err != nil {
-		return err
-	}
-	return nil
+	return r.verifySignatureAndClaims(ctx, reIdt)
 }
 
 var _ RefreshableOpenIdProvider = (*KeyBindingOp)(nil)
