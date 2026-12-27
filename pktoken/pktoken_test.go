@@ -399,11 +399,11 @@ func TestAtJWTTokenType(t *testing.T) {
 	})
 }
 
-// TestNewFromCompactRequiresOpAndCic checks that NewFromCompact applies the
+// TestNewFromCompact checks that NewFromCompact applies the
 // same signature count rules as UnmarshalJSON, so a compact PK Token that
 // lacks the OP or the CIC token is rejected instead of yielding a PKToken
 // with a nil Op or Cic.
-func TestNewFromCompactRequiresOpAndCic(t *testing.T) {
+func TestNewFromCompact(t *testing.T) {
 	payload := `{"iss":"mockIssuer","sub":"1234567890","aud":"testAud"}`
 	opProtected := `{"alg":"RS256","typ":"JWT"}`
 	opNoTypProtected := `{"alg":"RS256"}`
@@ -425,6 +425,34 @@ func TestNewFromCompactRequiresOpAndCic(t *testing.T) {
 		{name: "CIC token only",
 			tokens: [][]byte{BuildToken(cicProtected, payload, "fakeSignature")},
 			expErr: `at least one signature of type "oidc" or "oidc_gq" is required`,
+		},
+		{name: "null OP header",
+			tokens: [][]byte{
+				BuildToken("null", payload, "fakeSignature OP"),
+				BuildToken(cicProtected, payload, "fakeSignature"),
+			},
+			expErr: "error parsing protected",
+		},
+		{name: "null OP header with whitespace",
+			tokens: [][]byte{
+				BuildToken(" null\n", payload, "fakeSignature OP"),
+				BuildToken(cicProtected, payload, "fakeSignature"),
+			},
+			expErr: "error parsing protected",
+		},
+		{name: "null CIC header",
+			tokens: [][]byte{
+				BuildToken(opProtected, payload, "fakeSignature OP"),
+				BuildToken("null", payload, "fakeSignature"),
+			},
+			expErr: "error parsing protected",
+		},
+		{name: "null payload",
+			tokens: [][]byte{
+				BuildToken(opProtected, "null", "fakeSignature OP"),
+				BuildToken(cicProtected, "null", "fakeSignature"),
+			},
+			expErr: "error parsing payload",
 		},
 		{name: "OP and CIC tokens",
 			tokens: [][]byte{
