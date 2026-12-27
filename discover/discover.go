@@ -145,13 +145,19 @@ type PublicKeyFinder struct {
 	CacheConfig DiscoveryCacheConfig
 }
 
+const defaultRequestTimeout = 30 * time.Second
+
 // GetJwksByIssuer fetches the JWKS from the issuer's JWKS endpoint found at the
 // issuer's well-known configuration. It doesn't attempt to parse the response
 // but instead returns the JSON bytes of the JWKS. If httpClient is nil, then
-// http.DefaultClient is used when fetching.
+// http.DefaultClient is used, with a 30 second timeout if it has none.
 func GetJwksByIssuer(ctx context.Context, issuer string, httpClient *http.Client) ([]byte, error) {
 	if httpClient == nil {
-		httpClient = http.DefaultClient
+		defaultClient := *http.DefaultClient
+		if defaultClient.Timeout == 0 {
+			defaultClient.Timeout = defaultRequestTimeout
+		}
+		httpClient = &defaultClient
 	}
 
 	discConf, err := oidcclient.Discover(ctx, issuer, httpClient)

@@ -68,7 +68,7 @@ type HelloOptions struct {
 	OpenBrowser bool
 	// HttpClient is the http.Client to use when making queries to the OP (OIDC
 	// code exchange, refresh, verification of ID token, fetch of JWKS endpoint,
-	// etc.). If nil, then http.DefaultClient is used.
+	// etc.). If nil, then http.DefaultClient is used, with a timeout.
 	HttpClient *http.Client
 	// IssuedAtOffset configures the offset to add when validating the "iss" and
 	// "exp" claims of received ID tokens from the OP.
