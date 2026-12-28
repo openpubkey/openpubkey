@@ -228,6 +228,8 @@ The Cosigner is a third party who issues a signature if they are able to authent
 
 Cosigning is an optional feature of OpenPubkey. In such cases there is no COS signature.
 
+The COS signature covers the payload but not the CIC. Before signing, the cosigner checks that the `nonce` and `cnf` claims in the payload, when present, match the CIC. Otherwise a malicious OpenID Provider could put a second key in the payload and reuse the COS signature for it.
+
 The claims in a COS signature are:
 
 * auth_time - When the cosigner authenticated the identity (unix epoch)
