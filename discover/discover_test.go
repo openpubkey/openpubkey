@@ -28,6 +28,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -1403,3 +1405,56 @@ func TestByTokenSkipsEncryptionKeyWithSameKid(t *testing.T) {
 	require.Equal(t, sigKey.Public(), pubkeyRecord.PublicKey)
 	require.Contains(t, warnings.String(), `key is published for use "enc"`)
 }
+
+func TestGetJwksByIssuerHTTPClient(t *testing.T) {
+	const issuer = "https://op.example.com"
+	const jwks = `{"keys":[]}`
+
+	testCases := []struct {
+		name          string
+		httpClient    *http.Client
+		defaultClient http.Client
+		wantTimeout   time.Duration
+	}{
+		{name: "no client", wantTimeout: 30 * time.Second},
+		{name: "no client and default client has timeout", defaultClient: http.Client{Timeout: time.Hour}, wantTimeout: time.Hour},
+		{name: "client with timeout", httpClient: &http.Client{Timeout: time.Hour}, wantTimeout: time.Hour},
+		{name: "client without timeout", httpClient: &http.Client{}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := 0
+			transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				requests++
+				deadline, hasDeadline := req.Context().Deadline()
+				require.Equal(t, tc.wantTimeout != 0, hasDeadline)
+				if hasDeadline {
+					require.InDelta(t, tc.wantTimeout, time.Until(deadline), float64(10*time.Second))
+				}
+				body := jwks
+				if req.URL.Path == "/.well-known/openid-configuration" {
+					body = fmt.Sprintf(`{"issuer":%q,"jwks_uri":%q}`, issuer, issuer+"/jwks")
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+			})
+			originalClient := *http.DefaultClient
+			t.Cleanup(func() { *http.DefaultClient = originalClient })
+			*http.DefaultClient = tc.defaultClient
+			http.DefaultClient.Transport = transport
+			if tc.httpClient != nil {
+				tc.httpClient.Transport = transport
+			}
+
+			got, err := GetJwksByIssuer(context.Background(), issuer, tc.httpClient)
+			require.NoError(t, err)
+			require.Equal(t, jwks, string(got))
+			require.Equal(t, 2, requests)
+			require.Equal(t, tc.defaultClient.Timeout, http.DefaultClient.Timeout, "http.DefaultClient must not be changed")
+		})
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }

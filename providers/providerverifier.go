@@ -142,19 +142,11 @@ func (v *DefaultProviderVerifier) VerifyIDToken(ctx context.Context, idToken []b
 	if algStr == "" {
 		return fmt.Errorf("provider algorithm type missing")
 	}
-	// Since jwx v3.1 the registered EdDSA is marked deprecated, so
-	// jwa.NewSignatureAlgorithm("EdDSA") no longer equals jwa.EdDSA() and
-	// would fail the switch in verifyIDTokenSig. Only construct a value for
-	// names jwx does not know (the gq package registers GQ256).
-	alg, known := jwa.LookupSignatureAlgorithm(algStr)
-	if !known {
-		alg = jwa.NewSignatureAlgorithm(algStr)
-	}
-	if alg.String() != jose.GQ256 && v.options.GQOnly {
+	if algStr != jose.GQ256 && v.options.GQOnly {
 		return fmt.Errorf("non-GQ signatures are not supported")
 	}
 
-	switch alg.String() {
+	switch algStr {
 	case jose.GQ256:
 		// GQ signatures need special handling (extract original headers, etc.)
 		if err := v.verifyGQSig(ctx, idt); err != nil {
@@ -162,15 +154,8 @@ func (v *DefaultProviderVerifier) VerifyIDToken(ctx context.Context, idToken []b
 		}
 	default:
 		// Generic verification for RS256, ES256, EdDSA, and future algorithms
-		if wasCached, err := v.verifyIDTokenSig(ctx, idToken, alg, true); err != nil {
-			if !wasCached {
-				// failed to verify with a fresh JWK - this is a definite failure
-				return err
-			}
-			// failed to verify with a cached JWK, try again without cache
-			if _, err := v.verifyIDTokenSig(ctx, idToken, alg, false); err != nil {
-				return err
-			}
+		if err := v.verifySignature(ctx, idToken, algStr); err != nil {
+			return err
 		}
 	}
 
@@ -179,6 +164,24 @@ func (v *DefaultProviderVerifier) VerifyIDToken(ctx context.Context, idToken []b
 	}
 
 	return nil
+}
+
+// verifySignature verifies a non-GQ ID token signature. If a cached key fails,
+// for instance because the OP rotated its keys, it tries again with a fresh JWKS.
+func (v *DefaultProviderVerifier) verifySignature(ctx context.Context, idToken []byte, algStr jose.KeyAlgorithm) error {
+	// Since jwx v3.1 the registered EdDSA is marked deprecated, so
+	// jwa.NewSignatureAlgorithm("EdDSA") no longer equals jwa.EdDSA() and
+	// would fail the switch in verifyIDTokenSig. Only construct a value for
+	// names jwx does not know (the gq package registers GQ256).
+	alg, known := jwa.LookupSignatureAlgorithm(algStr)
+	if !known {
+		alg = jwa.NewSignatureAlgorithm(algStr)
+	}
+	wasCached, err := v.verifyIDTokenSig(ctx, idToken, alg, true)
+	if err != nil && wasCached {
+		_, err = v.verifyIDTokenSig(ctx, idToken, alg, false)
+	}
+	return err
 }
 
 // verifyIDTokenSig verifies a non-GQ ID token signature.  Returns a bool indicating
