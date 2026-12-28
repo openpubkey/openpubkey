@@ -55,6 +55,9 @@ func (id *OidcClaims) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
+	if aux == nil {
+		return fmt.Errorf("expected a JSON object, got null")
+	}
 
 	// An audience can be a string or an array of strings.
 	//
@@ -108,6 +111,10 @@ func ParseJWTSegment(segment []byte, v any) error {
 	err = json.Unmarshal(segmentJSON, v)
 	if err != nil {
 		return fmt.Errorf("error parsing segment: %w", err)
+	}
+	// json.Unmarshal accepts null and sets a pointer to nil, which callers don't expect.
+	if bytes.Equal(bytes.TrimSpace(segmentJSON), []byte("null")) {
+		return fmt.Errorf("error parsing segment: expected a JSON object, got null")
 	}
 
 	return nil

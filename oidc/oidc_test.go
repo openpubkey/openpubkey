@@ -168,6 +168,12 @@ func TestParseJWTSegment(t *testing.T) {
 			claimsExpected: OidcClaims{},
 			errorExpected:  "error parsing segment: json: cannot unmarshal array into Go value of type struct",
 		},
+		{
+			name:           "json null",
+			jwtSegment:     util.Base64EncodeForJWT([]byte(`null`)),
+			claimsExpected: OidcClaims{},
+			errorExpected:  "error parsing segment: expected a JSON object, got null",
+		},
 	}
 
 	for _, tc := range testCases {
