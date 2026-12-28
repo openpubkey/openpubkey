@@ -32,6 +32,7 @@ In this document we provide needed background on JSON Web Signatures (JWS), ID T
     - [GQ-Commitment PK Tokens (Gitlab-CI Example)](#gq-commitment-pk-tokens-gitlab-ci-example)
       - [GQ-Commitment to the CIC](#gq-commitment-to-the-cic)
       - [Security](#security)
+        - [Cosigners and GQ-Bound PK Tokens](#cosigners-and-gq-bound-pk-tokens)
     - [ZK PK Tokens (Under development)](#zk-pk-tokens-under-development)
   - [PK Token Compact Serialization](#pk-token-compact-serialization)
     - [Refreshed Payload and Signature](#refreshed-payload-and-signature)
@@ -586,7 +587,7 @@ The main use case of machine identity audience-commitment PK Tokens is to create
 
 ### GQ-Commitment PK Tokens (Gitlab-CI Example)
 
-GQ-commitment PK Tokens are designed for the case where an OP can not support a nonce-commitment or an audience-commitment. Instead the GQ signature itself functions as the binding between the identity's public key (and CIC protected header) and the ID Token. So far we have only encountered one OP which can't support a nonce-commitment or an aud-commitment: GitLab-CI.
+GQ-commitment PK Tokens, a.k.a. (GQ_BOUND or GQ-bound PK Tokens) are designed for the case where an OP can not support a nonce-commitment or an audience-commitment. Instead the GQ signature itself functions as the binding between the identity's public key (and CIC protected header) and the ID Token. So far we have only encountered one OP which can't support a nonce-commitment or an aud-commitment: GitLab-CI.
 
 **Critical:** GQ-commitment PK Tokens should only be used if an OP can not support nonce or audience-commitment PK Tokens. Never verify a GQ-bound PK Token unless the issuing OP only supports GQ-bound PK Tokens.
 
@@ -681,6 +682,19 @@ We mitigate this risk by:
 
 - Requiring that PK Tokens employing GQ-commitments must have "OPENPUBKEY-PKTOKEN:" prefixed in the audience (`aud`) and that they are not considered valid PK Tokens if they do not have this prefix. This also prevents attacks in which an ID Token not intended for use as a PK Token is replayed in a PK Token. This rule does not apply to other types of PK Tokens.
 - Requiring that OpenPubkey clients only verify GQ-Bound PK Tokens for OPs like GitLab-CI that are confirmed to not support nonce or audience commitments.
+
+##### Cosigners and GQ-Bound PK Tokens
+
+A cosigner does not protect GQ-bound PK Tokens against a malicious OP. The cosigner signs only the payload of a PK Token. In the other types of PK Token the payload commits to the user's public key, so the cosigner's signature over the payload covers that key. In a GQ-bound PK Token the commitment is in the protected header of the GQ signature instead, which the cosigner signature does not cover.
+
+This allows a malicious or compromised OP to reuse a cosigner's signature:
+
+1. The OP sees a cosigned GQ-bound PK Token that uses an ID Token the OP issued.
+2. The OP signs a new ID Token with an identical payload.
+3. The OP uses that signature to create a GQ signature that binds the payload to a public key of its choosing.
+4. The OP adds the cosigner's signature and protected header from the original PK Token. They are still valid, because the payload has not changed.
+
+Adding a cosigner does not make a GQ-bound PK Token less secure than it is without one, but it does not provide the protection a cosigner is meant to provide. For this reason, OpenPubkey does not support using a cosigner with GQ-bound PK Tokens, and a verifier that requires a cosigner to defend against a compromised OP should not accept GQ-bound PK Tokens.
 
 ### ZK PK Tokens (Under development)
 
