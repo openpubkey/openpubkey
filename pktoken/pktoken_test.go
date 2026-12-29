@@ -555,3 +555,30 @@ func BuildToken(protected string, payload string, sig string) []byte {
 		util.Base64EncodeForJWT([]byte(payload)),
 		util.Base64EncodeForJWT([]byte(sig)))
 }
+
+// TestUnmarshalJSONReplacesPKToken checks that nothing from the PK Token being
+// unmarshalled into is kept. A cosigner signature that was kept would make the new
+// PK Token look cosigned.
+func TestUnmarshalJSONReplacesPKToken(t *testing.T) {
+	signer, err := util.GenKeyPair(jose.ES256)
+	require.NoError(t, err)
+	pkt, err := mocks.GenerateMockPKToken(t, signer, jose.ES256)
+	require.NoError(t, err)
+	cosToken, err := pkt.SignToken(signer, jose.ES256, map[string]any{"typ": string(pktoken.COS)})
+	require.NoError(t, err)
+	require.NoError(t, pkt.AddSignature(cosToken, pktoken.COS))
+	pkt.FreshIDToken = pkt.OpToken
+
+	newPkt, err := mocks.GenerateMockPKToken(t, signer, jose.ES256)
+	require.NoError(t, err)
+	newPktJSON, err := json.Marshal(newPkt)
+	require.NoError(t, err)
+
+	require.NoError(t, json.Unmarshal(newPktJSON, pkt))
+	require.Nil(t, pkt.Cos)
+	require.Nil(t, pkt.CosToken)
+	require.Nil(t, pkt.FreshIDToken)
+	require.Equal(t, newPkt.Payload, pkt.Payload)
+	require.Equal(t, newPkt.OpToken, pkt.OpToken)
+	require.Equal(t, newPkt.CicToken, pkt.CicToken)
+}

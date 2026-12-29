@@ -59,12 +59,13 @@ func NewAuthState(pkt *pktoken.PKToken, ruri string, nonce string) (*AuthState, 
 
 }
 
+// UserKey identifies a user. It does not include the audience, as a user who logs
+// in using another client ID must not be treated as a new user without MFA.
 type UserKey struct {
 	Issuer string // ID Token issuer (iss)
-	Aud    string // ID Token audience (aud)
 	Sub    string // ID Token subject ID (sub)
 }
 
 func (as AuthState) UserKey() UserKey {
-	return UserKey{Issuer: as.Issuer, Aud: as.Aud, Sub: as.Sub}
+	return UserKey{Issuer: as.Issuer, Sub: as.Sub}
 }

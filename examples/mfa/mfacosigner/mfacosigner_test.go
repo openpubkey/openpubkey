@@ -17,17 +17,23 @@
 package mfacosigner
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/openpubkey/openpubkey/client"
+	"github.com/openpubkey/openpubkey/cosigner"
+	"github.com/openpubkey/openpubkey/discover"
 	wauthnmock "github.com/openpubkey/openpubkey/examples/mfa/mfacosigner/mocks"
 	"github.com/openpubkey/openpubkey/jose"
 	"github.com/openpubkey/openpubkey/pktoken"
 	"github.com/openpubkey/openpubkey/pktoken/mocks"
+	"github.com/openpubkey/openpubkey/providers"
+	provmocks "github.com/openpubkey/openpubkey/providers/mocks"
 	"github.com/openpubkey/openpubkey/util"
+	"github.com/openpubkey/openpubkey/verifier"
 	"github.com/stretchr/testify/require"
 )
 
@@ -38,7 +44,19 @@ func TestFullFlow(t *testing.T) {
 	signer, err := util.GenKeyPair(alg)
 	require.NoError(t, err)
 
-	pkt, err := mocks.GenerateMockPKToken(t, signer, alg)
+	template := provmocks.DefaultIDTokenTemplate()
+	pkt, backend, err := mocks.GenerateMockPKTokenWithOpts(t, signer, alg, template, &mocks.MockPKTokenOpts{
+		CommitType:     providers.CommitTypesEnum.NONCE_CLAIM,
+		CorrectCicHash: true,
+		CorrectCicSig:  true,
+	})
+	require.NoError(t, err)
+	op := providers.NewProviderVerifier(template.Issuer, providers.ProviderVerifierOpts{
+		CommitType:        providers.CommitTypesEnum.NONCE_CLAIM,
+		ClientID:          template.Aud,
+		DiscoverPublicKey: backend.GetPublicKeyFinder(),
+	})
+	pktVerifier, err := verifier.New(op)
 	require.NoError(t, err)
 
 	// Create our MFA Cosigner
@@ -56,7 +74,7 @@ func TestFullFlow(t *testing.T) {
 		RPID:          rpID,
 		RPOrigins:     []string{RPOrigin},
 	}
-	cos, err := New(cosSigner, alg, cosignerURI, kid, cfg)
+	cos, err := New(cosSigner, alg, cosignerURI, kid, cfg, pktVerifier)
 	require.NoError(t, err)
 
 	// Create our MFA device
@@ -70,11 +88,17 @@ func TestFullFlow(t *testing.T) {
 	}
 	redirectURI := fmt.Sprintf("%s%s", "http://localhost:5555", cosP.CallbackPath)
 
-	initAuthMsgJson, _, err := cosP.CreateInitAuthSig(redirectURI)
+	initAuthMsgJson, nonce, err := cosP.CreateInitAuthSig(redirectURI)
 	require.NoError(t, err)
 	sig, err := pkt.NewSignedMessage(initAuthMsgJson, signer)
 	require.NoError(t, err)
-	authID, err := cos.InitAuth(pkt, sig)
+	// As in the HTTP handler, verify the deserialized token rather than the
+	// same object the client used to sign the request.
+	wire, err := json.Marshal(pkt)
+	require.NoError(t, err)
+	var received pktoken.PKToken
+	require.NoError(t, json.Unmarshal(wire, &received))
+	authID, err := cos.InitAuth(t.Context(), &received, sig)
 	require.NoError(t, err)
 
 	// Register MFA device
@@ -102,15 +126,27 @@ func TestFullFlow(t *testing.T) {
 
 	// Sign the authcode
 	// and exchange it with the Cosigner to get the PK Token cosigned
-	authcodeSig, err := pkt.NewSignedMessage([]byte(authcode), signer)
+	authcodeSig, err := cosP.SignAuthcode(pkt, authcode, signer)
 	require.NoError(t, err)
 
 	cosSig, err := cos.RedeemAuthcode(authcodeSig)
 	require.NoError(t, err)
 	require.NotNil(t, cosSig, "expected pktCos to be cosigned")
 
+	require.NoError(t, cosP.ValidateCos(cosSig, nonce, redirectURI))
 	err = pkt.AddSignature(cosSig, pktoken.COS)
 	require.NoError(t, err)
+
+	// The relying party requires the new COS signature. The verifier at
+	// InitAuth above must only require the original OP and CIC signatures.
+	fetch, err := discover.MockGetJwksByIssuerOneKey(cosSigner.Public(), kid, alg)
+	require.NoError(t, err)
+	cosVerifier := cosigner.NewCosignerVerifier(cosignerURI, cosigner.CosignerVerifierOpts{
+		DiscoverPublicKey: &discover.PublicKeyFinder{JwksFunc: fetch},
+	})
+	rp, err := verifier.New(op, verifier.WithCosignerVerifiers(cosVerifier))
+	require.NoError(t, err)
+	require.NoError(t, rp.VerifyPKToken(t.Context(), pkt))
 }
 
 func TestBadCosSigTyp(t *testing.T) {
@@ -132,17 +168,8 @@ func TestBadCosSigTyp(t *testing.T) {
 	cosSigner, err := util.GenKeyPair(alg)
 	require.NoError(t, err)
 
-	// WebAuthn configuration
-	cfg := &webauthn.Config{
-		RPDisplayName: "OpenPubkey",
-		RPID:          "http://example.com",
-		RPOrigins:     []string{"http://example.com"},
-	}
-
 	kid := "test-kid"
-	cosignerURI := "https://example.com"
-	cos, err := New(cosSigner, alg, cosignerURI, kid, cfg)
-	require.NoError(t, err)
+	cos := cosigner.Cosigner{Signer: cosSigner, Alg: alg}
 
 	tests := []struct {
 		typ           string

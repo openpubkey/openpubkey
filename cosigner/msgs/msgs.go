@@ -16,6 +16,10 @@
 
 package msgs
 
+// AuthcodePayload is the fixed OSM payload for cosigner code redemption.
+// The code itself goes in the protected "ra" header.
+const AuthcodePayload = "cosigner-authcode"
+
 type InitMFAAuth struct {
 	Issuer      string `json:"iss"`
 	RedirectUri string `json:"ruri"`

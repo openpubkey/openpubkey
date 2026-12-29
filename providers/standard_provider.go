@@ -311,8 +311,9 @@ func (s *StandardOp) defaultRequestTokens(ctx context.Context, cicHash string) (
 		return uuid.New().String()
 	}
 
+	server := s.server
 	shutdownServer := func() {
-		if err := s.server.Shutdown(ctx); err != nil {
+		if err := server.Shutdown(ctx); err != nil {
 			_, _ = fmt.Fprintf(s.ErrWriter(), "Failed to shutdown HTTP server: %v\n", err)
 		}
 	}
@@ -347,7 +348,9 @@ func (s *StandardOp) defaultRequestTokens(ctx context.Context, cicHash string) (
 		// MFA Cosigner Auth URI.
 		if s.httpSessionHook != nil {
 			s.httpSessionHook(w, r)
-			defer shutdownServer() // If no http session hook is set, we do server shutdown in RequestTokens
+			// Shutdown waits for this handler to return, so calling it here directly would
+			// deadlock. If no http session hook is set, we do server shutdown in RequestTokens.
+			go shutdownServer()
 		} else {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = w.Write([]byte(s.CallbackHTML))

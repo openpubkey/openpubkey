@@ -370,7 +370,9 @@ func (p *PKToken) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf(`pk token must use the general JWS JSON serialization with a "signatures" array`)
 	}
 
-	p.Payload = parsed.Payload() // base64 decoded
+	// Start from an empty PK Token, so that a cosigner signature or refreshed ID
+	// Token already in p is not kept when the JSON does not have one.
+	*p = PKToken{Payload: parsed.Payload()} // base64 decoded
 
 	opCount := 0
 	cicCount := 0

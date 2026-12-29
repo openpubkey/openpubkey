@@ -21,6 +21,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -143,4 +145,70 @@ func TestRequestTokenCallbackBindsLoopback(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("RequestToken did not return after context cancellation")
 	}
+}
+
+// TestRequestTokenDoesNotSignAuthcodeAsMessage is a regression test. The client
+// signed the authcode as a message, so a malicious cosigner could get the user's
+// signature on any message it wanted by using the message as the authcode.
+func TestRequestTokenDoesNotSignAuthcodeAsMessage(t *testing.T) {
+	const maliciousAuthcode = "release backdoored.tar.gz"
+
+	signer, err := util.GenKeyPair(jose.ES256)
+	require.NoError(t, err)
+	pkt, err := mocks.GenerateMockPKToken(t, signer, jose.ES256)
+	require.NoError(t, err)
+
+	authcodeSigCh := make(chan string, 1)
+	cosignerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authcodeSigCh <- r.URL.Query().Get("sig2")
+	}))
+	defer cosignerServer.Close()
+	cosP := CosignerProvider{Issuer: cosignerServer.URL, CallbackPath: "/mfaredirect"}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	redirCh := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() {
+		// Fails because the server never returns a cosigner signature
+		_, err := cosP.RequestToken(ctx, signer, pkt, redirCh)
+		done <- err
+	}()
+
+	var redirect string
+	select {
+	case redirect = <-redirCh:
+	case err := <-done:
+		t.Fatalf("RequestToken returned before publishing its redirect: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	initAuthURI, err := url.Parse(redirect)
+	require.NoError(t, err)
+	initAuthMsg, err := pkt.VerifySignedMessage([]byte(initAuthURI.Query().Get("sig1")))
+	require.NoError(t, err)
+	var msg msgs.InitMFAAuth
+	require.NoError(t, json.Unmarshal(initAuthMsg, &msg))
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, msg.RedirectUri+"?authcode="+url.QueryEscape(maliciousAuthcode), nil)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	select {
+	case err := <-done:
+		require.Error(t, err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	var signature string
+	select {
+	case signature = <-authcodeSigCh:
+	default:
+		t.Fatal("the callback completed without a redemption request")
+	}
+	signedMsg, err := pkt.VerifySignedMessage([]byte(signature))
+	require.NoError(t, err)
+	require.Equal(t, "cosigner-authcode", string(signedMsg))
 }

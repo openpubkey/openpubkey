@@ -26,6 +26,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"testing"
 	"time"
@@ -329,6 +330,45 @@ func TestCallbackHTML(t *testing.T) {
 				"CallbackHTML should be set correctly in StandardOp")
 		})
 	}
+}
+
+func TestHTTPSessionHookRespondsToBrowser(t *testing.T) {
+	op, openBrowser := newAuthorizationURLTestOp(t, false)
+	op.HookHTTPSession(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://cosigner.example.com/mfa-auth-init", http.StatusFound)
+	})
+	browserDone := make(chan error, 1)
+	var callbackHost string
+	op.SetLoginURIHook(func(uri string) error {
+		loginURL, err := url.Parse(uri)
+		if err != nil {
+			return err
+		}
+		callbackHost = loginURL.Host
+		go func() { browserDone <- openBrowser(uri) }()
+		return nil
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	_, err := op.RequestTokens(ctx, GenCIC(t))
+	require.NoError(t, err)
+
+	select {
+	case err := <-browserDone:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("browser did not receive the response written by the HTTP session hook")
+	}
+
+	// The callback server must still shut down after responding
+	require.Eventually(t, func() bool {
+		conn, err := net.Dial("tcp", callbackHost)
+		if err == nil {
+			_ = conn.Close()
+		}
+		return err != nil
+	}, 5*time.Second, 10*time.Millisecond)
 }
 
 func newAuthorizationURLTestOp(t *testing.T, openBrowser bool) (*StandardOp, func(string) error) {

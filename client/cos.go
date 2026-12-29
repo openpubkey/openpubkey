@@ -33,6 +33,7 @@ import (
 
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/openpubkey/openpubkey/cosigner/msgs"
+	"github.com/openpubkey/openpubkey/internal/jwx"
 	"github.com/openpubkey/openpubkey/pktoken"
 	"github.com/openpubkey/openpubkey/util"
 )
@@ -74,7 +75,7 @@ func (c *CosignerProvider) RequestToken(ctx context.Context, signer crypto.Signe
 				authcode := params["authcode"][0] // This is the authcode issued by the cosigner not the OP
 
 				// Sign authcode from cosigner under PK Token and send signed authcode to Cosigner
-				sig2, err := pkt.NewSignedMessage([]byte(authcode), signer)
+				sig2, err := c.SignAuthcode(pkt, authcode, signer)
 				if err != nil {
 					return nil, fmt.Errorf("cosigner client hit error when building authcode URI: %w", err)
 				}
@@ -196,6 +197,34 @@ func (c *CosignerProvider) initAuthURI(pktJson []byte, sig1 []byte) (string, err
 		// URI Should be: https://<issuer>/mfa-auth-init?pkt=<pktJsonB64>&sig1=<sig1>
 		return uri.String(), nil
 	}
+}
+
+// SignAuthcode signs the authcode to redeem it at the cosigner. The cosigner
+// chooses the authcode, so if it was signed as the message a malicious cosigner
+// could get the user's signature on any message. Instead the message is fixed and
+// the authcode is in the ra protected header, see section 3.5.4 of the
+// OpenPubkey paper.
+func (c *CosignerProvider) SignAuthcode(pkt *pktoken.PKToken, authcode string, signer crypto.Signer) ([]byte, error) {
+	cic, err := pkt.GetCicValues()
+	if err != nil {
+		return nil, err
+	}
+	alg, ok := jwx.FromJoseAlgorithm(cic.KeyAlgorithm())
+	if !ok {
+		return nil, fmt.Errorf("unsupported key algorithm: %s", cic.KeyAlgorithm())
+	}
+	pktHash, err := pkt.Hash()
+	if err != nil {
+		return nil, err
+	}
+
+	protected := jws.NewHeaders()
+	for name, value := range map[string]string{"typ": "osm", "kid": pktHash, "ra": authcode} {
+		if err := protected.Set(name, value); err != nil {
+			return nil, err
+		}
+	}
+	return jws.Sign([]byte(msgs.AuthcodePayload), jws.WithKey(alg, signer, jws.WithProtectedHeaders(protected)))
 }
 
 func (c *CosignerProvider) authcodeURI(sig2 []byte) (string, error) {
