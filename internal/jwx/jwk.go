@@ -42,3 +42,12 @@ func JwkThumbprint(jwkMap map[string]any) ([]byte, error) {
 	}
 	return key.Thumbprint(crypto.SHA256)
 }
+
+// PublicKeyThumbprint computes the RFC 7638 SHA-256 JWK thumbprint of a public key.
+func PublicKeyThumbprint(publicKey crypto.PublicKey) ([]byte, error) {
+	key, err := jwk.PublicKeyOf(publicKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed to convert public key to JWK: %w", err)
+	}
+	return key.Thumbprint(crypto.SHA256)
+}
