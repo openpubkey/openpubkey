@@ -21,6 +21,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -143,4 +145,49 @@ func TestRequestTokenCallbackBindsLoopback(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("RequestToken did not return after context cancellation")
 	}
+}
+
+// TestRequestTokenDoesNotSignAuthcodeAsMessage is a regression test. The client
+// signed the authcode as a message, so a malicious cosigner could get the user's
+// signature on any message it wanted by using the message as the authcode.
+func TestRequestTokenDoesNotSignAuthcodeAsMessage(t *testing.T) {
+	const maliciousAuthcode = "release backdoored.tar.gz"
+
+	signer, err := util.GenKeyPair(jose.ES256)
+	require.NoError(t, err)
+	pkt, err := mocks.GenerateMockPKToken(t, signer, jose.ES256)
+	require.NoError(t, err)
+
+	authcodeSigCh := make(chan string, 1)
+	cosignerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authcodeSigCh <- r.URL.Query().Get("sig2")
+	}))
+	defer cosignerServer.Close()
+	cosP := CosignerProvider{Issuer: cosignerServer.URL, CallbackPath: "/mfaredirect"}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	redirCh := make(chan string, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// Fails because the server never returns a cosigner signature
+		_, _ = cosP.RequestToken(ctx, signer, pkt, redirCh)
+	}()
+
+	initAuthURI, err := url.Parse(<-redirCh)
+	require.NoError(t, err)
+	initAuthMsg, err := pkt.VerifySignedMessage([]byte(initAuthURI.Query().Get("sig1")))
+	require.NoError(t, err)
+	var msg msgs.InitMFAAuth
+	require.NoError(t, json.Unmarshal(initAuthMsg, &msg))
+
+	resp, err := http.Get(msg.RedirectUri + "?authcode=" + url.QueryEscape(maliciousAuthcode))
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	<-done
+
+	signedMsg, err := pkt.VerifySignedMessage([]byte(<-authcodeSigCh))
+	require.NoError(t, err)
+	require.Equal(t, "cosigner-authcode", string(signedMsg))
 }

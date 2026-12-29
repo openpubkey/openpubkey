@@ -44,7 +44,7 @@ type MfaCosigner struct {
 	users      map[cosigner.UserKey]*user
 }
 
-func New(signer crypto.Signer, alg jose.KeyAlgorithm, issuer, keyID string, cfg *webauthn.Config) (*MfaCosigner, error) {
+func New(signer crypto.Signer, alg jose.KeyAlgorithm, issuer, keyID string, cfg *webauthn.Config, pktVerifier cosigner.PKTokenVerifier) (*MfaCosigner, error) {
 	hmacKey := make([]byte, 64)
 	if _, err := rand.Read(hmacKey); err != nil {
 		return nil, err
@@ -55,7 +55,7 @@ func New(signer crypto.Signer, alg jose.KeyAlgorithm, issuer, keyID string, cfg 
 		return nil, err
 	}
 
-	authCos, err := cosigner.New(signer, alg, issuer, keyID, mocks.NewAuthStateInMemoryStore(hmacKey))
+	authCos, err := cosigner.New(signer, alg, issuer, keyID, mocks.NewAuthStateInMemoryStore(hmacKey), pktVerifier)
 	if err != nil {
 		return nil, err
 	}

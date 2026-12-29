@@ -17,6 +17,7 @@
 package mfacosigner
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -28,6 +29,7 @@ import (
 	"github.com/openpubkey/openpubkey/pktoken"
 	"github.com/openpubkey/openpubkey/pktoken/mocks"
 	"github.com/openpubkey/openpubkey/util"
+	"github.com/openpubkey/openpubkey/verifier"
 	"github.com/stretchr/testify/require"
 )
 
@@ -56,7 +58,7 @@ func TestFullFlow(t *testing.T) {
 		RPID:          rpID,
 		RPOrigins:     []string{RPOrigin},
 	}
-	cos, err := New(cosSigner, alg, cosignerURI, kid, cfg)
+	cos, err := New(cosSigner, alg, cosignerURI, kid, cfg, acceptAllVerifier{})
 	require.NoError(t, err)
 
 	// Create our MFA device
@@ -74,7 +76,7 @@ func TestFullFlow(t *testing.T) {
 	require.NoError(t, err)
 	sig, err := pkt.NewSignedMessage(initAuthMsgJson, signer)
 	require.NoError(t, err)
-	authID, err := cos.InitAuth(pkt, sig)
+	authID, err := cos.InitAuth(context.Background(), pkt, sig)
 	require.NoError(t, err)
 
 	// Register MFA device
@@ -102,7 +104,7 @@ func TestFullFlow(t *testing.T) {
 
 	// Sign the authcode
 	// and exchange it with the Cosigner to get the PK Token cosigned
-	authcodeSig, err := pkt.NewSignedMessage([]byte(authcode), signer)
+	authcodeSig, err := cosP.SignAuthcode(pkt, authcode, signer)
 	require.NoError(t, err)
 
 	cosSig, err := cos.RedeemAuthcode(authcodeSig)
@@ -141,7 +143,7 @@ func TestBadCosSigTyp(t *testing.T) {
 
 	kid := "test-kid"
 	cosignerURI := "https://example.com"
-	cos, err := New(cosSigner, alg, cosignerURI, kid, cfg)
+	cos, err := New(cosSigner, alg, cosignerURI, kid, cfg, acceptAllVerifier{})
 	require.NoError(t, err)
 
 	tests := []struct {
@@ -185,4 +187,11 @@ func TestBadCosSigTyp(t *testing.T) {
 		}
 	}
 
+}
+
+// acceptAllVerifier is for tests that are not about verifying the PK Token
+type acceptAllVerifier struct{}
+
+func (acceptAllVerifier) VerifyPKToken(context.Context, *pktoken.PKToken, ...verifier.Check) error {
+	return nil
 }

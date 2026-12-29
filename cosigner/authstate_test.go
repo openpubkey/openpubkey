@@ -46,8 +46,16 @@ func TestAuthState(t *testing.T) {
 	userKey := authState.UserKey()
 	require.NotNil(t, userKey, "user key is nil")
 	require.Equal(t, "mockIssuer", userKey.Issuer, "issuer mismatch")
-	require.Equal(t, "empty", userKey.Aud, "aud mismatch")
 	require.Equal(t, "me", userKey.Sub, "issuer mismatch")
+
+	// The same user with another client ID must have the same user key
+	otherAudPkt, err := mocks.GenerateMockPKToken(t, signer, alg)
+	require.NoError(t, err)
+	otherAudPkt.Payload = []byte(`{"iss":"mockIssuer","aud":"other","sub":"me"}`)
+	otherAudState, err := cosigner.NewAuthState(otherAudPkt, ruri, nonce)
+	require.NoError(t, err)
+	require.Equal(t, "other", otherAudState.Aud)
+	require.Equal(t, userKey, otherAudState.UserKey())
 
 	// Test corrupted auth state
 	corruptedPkt, err := mocks.GenerateMockPKToken(t, signer, alg)

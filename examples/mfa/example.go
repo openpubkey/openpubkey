@@ -83,7 +83,12 @@ func main() {
 		serverUri := "http://localhost:3003"
 		rpOrigin := "http://localhost:3003"
 		rpDisplayName := "OpenPubkey"
-		_, err := mfacosigner.NewMfaCosignerHttpServer(serverUri, rpID, rpOrigin, rpDisplayName)
+		pktVerifier, err := verifier.New(provider)
+		if err != nil {
+			fmt.Println("error creating PK Token verifier: ", err)
+			return
+		}
+		_, err = mfacosigner.NewMfaCosignerHttpServer(serverUri, rpID, rpOrigin, rpDisplayName, pktVerifier)
 		if err != nil {
 			fmt.Println("error starting mfa server: ", err)
 			return

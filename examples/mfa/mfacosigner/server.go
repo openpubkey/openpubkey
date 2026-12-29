@@ -23,6 +23,7 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
+	"github.com/openpubkey/openpubkey/cosigner"
 	"github.com/openpubkey/openpubkey/examples/mfa/mfacosigner/jwks"
 	"github.com/openpubkey/openpubkey/jose"
 	"github.com/openpubkey/openpubkey/pktoken"
@@ -34,7 +35,7 @@ type Server struct {
 	jwksUri  string
 }
 
-func NewMfaCosignerHttpServer(serverUri, rpID, rpOrigin, RPDisplayName string) (*Server, error) {
+func NewMfaCosignerHttpServer(serverUri, rpID, rpOrigin, RPDisplayName string, pktVerifier cosigner.PKTokenVerifier) (*Server, error) {
 	server := &Server{}
 
 	// WebAuthn configuration
@@ -60,7 +61,7 @@ func NewMfaCosignerHttpServer(serverUri, rpID, rpOrigin, RPDisplayName string) (
 	issuer := rpOrigin
 
 	fmt.Println("JWKS hosted at", server.jwksUri)
-	server.cosigner, err = New(signer, alg, issuer, kid, cfg)
+	server.cosigner, err = New(signer, alg, issuer, kid, cfg, pktVerifier)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +101,7 @@ func (s *Server) initAuth(w http.ResponseWriter, r *http.Request) {
 	}
 	sig := []byte(r.URL.Query().Get("sig1"))
 
-	authID, err := s.cosigner.InitAuth(pkt, sig)
+	authID, err := s.cosigner.InitAuth(r.Context(), pkt, sig)
 	if err != nil {
 		http.Error(w, "Error initiating authentication", http.StatusInternalServerError)
 		return

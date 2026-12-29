@@ -17,6 +17,7 @@
 package cosigner
 
 import (
+	"context"
 	"crypto"
 	"encoding/json"
 	"fmt"
@@ -26,16 +27,28 @@ import (
 	"github.com/openpubkey/openpubkey/cosigner/msgs"
 	"github.com/openpubkey/openpubkey/jose"
 	"github.com/openpubkey/openpubkey/pktoken"
+	"github.com/openpubkey/openpubkey/verifier"
 )
+
+// PKTokenVerifier verifies PK Tokens, see verifier.Verifier.
+type PKTokenVerifier interface {
+	VerifyPKToken(ctx context.Context, pkt *pktoken.PKToken, extraChecks ...verifier.Check) error
+}
 
 type AuthCosigner struct {
 	Cosigner
 	Issuer         string
 	KeyID          string
 	AuthStateStore AuthStateStore
+	PktVerifier    PKTokenVerifier
 }
 
-func New(signer crypto.Signer, alg jose.KeyAlgorithm, issuer, keyID string, store AuthStateStore) (*AuthCosigner, error) {
+// New creates an AuthCosigner. The pktVerifier decides which OPs and client IDs
+// the cosigner accepts PK Tokens from.
+func New(signer crypto.Signer, alg jose.KeyAlgorithm, issuer, keyID string, store AuthStateStore, pktVerifier PKTokenVerifier) (*AuthCosigner, error) {
+	if pktVerifier == nil {
+		return nil, fmt.Errorf("a PK Token verifier is required")
+	}
 	return &AuthCosigner{
 		Cosigner: Cosigner{
 			Alg:    alg,
@@ -43,10 +56,13 @@ func New(signer crypto.Signer, alg jose.KeyAlgorithm, issuer, keyID string, stor
 		Issuer:         issuer,
 		KeyID:          keyID,
 		AuthStateStore: store,
+		PktVerifier:    pktVerifier,
 	}, nil
 }
 
-func (c *AuthCosigner) InitAuth(pkt *pktoken.PKToken, sig []byte) (string, error) {
+// InitAuth verifies the PK Token and the signed InitMFAAuth message, and then
+// creates an auth session for the user in the PK Token.
+func (c *AuthCosigner) InitAuth(ctx context.Context, pkt *pktoken.PKToken, sig []byte) (string, error) {
 	msg, err := pkt.VerifySignedMessage(sig)
 	if err != nil {
 		return "", fmt.Errorf("failed to verify sig: %w", err)
@@ -60,6 +76,8 @@ func (c *AuthCosigner) InitAuth(pkt *pktoken.PKToken, sig []byte) (string, error
 		return "", fmt.Errorf("timestamp (%d) in InitMFAAuth message too old, current time is (%d)", initMFAAuth.TimeSigned, time.Now().Unix())
 	} else if time.Until(time.Unix(initMFAAuth.TimeSigned, 0)).Minutes() > 2 {
 		return "", fmt.Errorf("timestamp (%d) in InitMFAAuth message too far in the future, current time is (%d)", initMFAAuth.TimeSigned, time.Now().Unix())
+	} else if err := c.PktVerifier.VerifyPKToken(ctx, pkt); err != nil {
+		return "", fmt.Errorf("failed to verify PK Token: %w", err)
 	} else if authID, err := c.AuthStateStore.CreateNewAuthSession(pkt, initMFAAuth.RedirectUri, initMFAAuth.Nonce); err != nil {
 		return "", err
 	} else {
@@ -76,7 +94,13 @@ func (c *AuthCosigner) RedeemAuthcode(sig []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse sig: %w", err)
 	}
-	authcode := string(msg.Payload())
+	if len(msg.Signatures()) != 1 {
+		return nil, fmt.Errorf("expected one signature, received %d", len(msg.Signatures()))
+	}
+	var authcode string
+	if err := msg.Signatures()[0].ProtectedHeaders().Get("ra", &authcode); err != nil {
+		return nil, fmt.Errorf("missing authcode in ra protected header: %w", err)
+	}
 
 	// We need redemption to be inside of our mutexes to ensure the same authcode can't be redeemed if requested at the same moment
 	if authState, authID, err := c.AuthStateStore.RedeemAuthcode(authcode); err != nil {
