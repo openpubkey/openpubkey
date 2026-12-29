@@ -111,11 +111,12 @@ func TestCosignerVerifier(t *testing.T) {
 		return json.MarshalIndent(keySet, "", "  ")
 	}
 
+	allowedRedirectURIs := []string{allowedURI}
 	cosVerifier := cosigner.NewCosignerVerifier(issuer, cosigner.CosignerVerifierOpts{
 		DiscoverPublicKey: &discover.PublicKeyFinder{
 			JwksFunc: mockPublicKeyFinder,
 		},
-		AllowedRedirectURIs: []string{allowedURI},
+		AllowedRedirectURIs: allowedRedirectURIs,
 	})
 
 	for _, tc := range testCases {

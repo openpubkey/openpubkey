@@ -53,6 +53,8 @@ func NewCosignerVerifier(issuer string, options CosignerVerifierOpts) *DefaultCo
 		options: options,
 	}
 
+	v.options.AllowedRedirectURIs = slices.Clone(options.AllowedRedirectURIs)
+
 	// If no custom DiscoverPublicKey function is set, set default
 	if v.options.DiscoverPublicKey == nil {
 		v.options.DiscoverPublicKey = discover.DefaultPubkeyFinder()
