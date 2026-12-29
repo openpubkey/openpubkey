@@ -19,6 +19,7 @@ package cosigner_test
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -69,6 +70,13 @@ func TestInitAuth(t *testing.T) {
 	authID3, err := cos.InitAuth(t.Context(), pkt, nullSig)
 	require.ErrorContains(t, err, "signed message is for wrong cosigner")
 	require.Empty(t, authID3)
+
+	// Regression test: a PK Token of null used to cause a panic
+	var nullPkt *pktoken.PKToken
+	require.NoError(t, json.Unmarshal([]byte("null"), &nullPkt))
+	authID4, err := cos.InitAuth(t.Context(), nullPkt, sig)
+	require.ErrorContains(t, err, "a PK Token is required")
+	require.Empty(t, authID4)
 }
 
 func TestRedeemAuthcode(t *testing.T) {

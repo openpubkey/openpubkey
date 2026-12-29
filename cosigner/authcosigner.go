@@ -63,6 +63,9 @@ func New(signer crypto.Signer, alg jose.KeyAlgorithm, issuer, keyID string, stor
 // InitAuth verifies the PK Token and the signed InitMFAAuth message, and then
 // creates an auth session for the user in the PK Token.
 func (c *AuthCosigner) InitAuth(ctx context.Context, pkt *pktoken.PKToken, sig []byte) (string, error) {
+	if pkt == nil {
+		return "", fmt.Errorf("a PK Token is required")
+	}
 	msg, err := pkt.VerifySignedMessage(sig)
 	if err != nil {
 		return "", fmt.Errorf("failed to verify sig: %w", err)
