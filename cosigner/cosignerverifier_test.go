@@ -33,6 +33,53 @@ import (
 )
 
 func TestCosignerVerifier(t *testing.T) {
+	const issuer = "https://example.com"
+	const kid = "1234"
+	const allowedURI = "https://app.example.com/mfaredirect"
+	const notAllowed = "is not a loopback URI and is not in AllowedRedirectURIs"
+	const scheme = "must use http or https"
+	const userInfo = "must not contain user information"
+	const invalid = "invalid redirect URI"
+
+	testCases := []struct {
+		redirectURI string
+		expError    string
+	}{
+		{redirectURI: "http://127.0.0.1:5555/mfaredirect"},
+		{redirectURI: "http://127.0.0.2:5555/mfaredirect"},
+		{redirectURI: "http://[::1]:5555/mfaredirect"},
+		{redirectURI: "http://localhost:5555/mfaredirect"},
+		{redirectURI: "https://localhost/mfaredirect"},
+		{redirectURI: allowedURI},
+
+		{redirectURI: "https://attacker.example/mfaredirect", expError: notAllowed},
+		{redirectURI: "http://192.168.1.10:5555/mfaredirect", expError: notAllowed},
+		{redirectURI: "http://0.0.0.0:5555/mfaredirect", expError: notAllowed},
+		{redirectURI: "", expError: "missing required headers: [ruri]"},
+		{redirectURI: "/mfaredirect", expError: scheme},
+		{redirectURI: "//attacker.example/mfaredirect", expError: scheme},
+		{redirectURI: "attacker://127.0.0.1/mfaredirect", expError: scheme},
+
+		// Close to an allowed redirect URI
+		{redirectURI: allowedURI + "/other", expError: notAllowed},
+		{redirectURI: allowedURI + "?next=https://attacker.example", expError: notAllowed},
+		{redirectURI: "http://app.example.com/mfaredirect", expError: notAllowed},
+
+		// Look like loopback
+		{redirectURI: "http://localhost.attacker.example/mfaredirect", expError: notAllowed},
+		{redirectURI: "http://127.0.0.1.attacker.example/mfaredirect", expError: notAllowed},
+		{redirectURI: "http://attacker.example/127.0.0.1", expError: notAllowed},
+		{redirectURI: "http://attacker.example#@127.0.0.1/", expError: notAllowed},
+		{redirectURI: "http:///attacker.example", expError: notAllowed},
+		{redirectURI: "http:attacker.example", expError: notAllowed},
+		{redirectURI: "http://127.0.0.1@attacker.example/", expError: userInfo},
+		{redirectURI: "http://attacker.example@127.0.0.1/", expError: userInfo},
+		// Browsers treat a backslash as a slash and drop tabs and newlines
+		{redirectURI: `http://attacker.example\@127.0.0.1/`, expError: invalid},
+		{redirectURI: `http://attacker.example\.127.0.0.1/`, expError: invalid},
+		{redirectURI: "http://attacker.example\t/@127.0.0.1/", expError: invalid},
+	}
+
 	// Generate the key pair for our cosigner
 	alg := jose.ES256
 	signer, err := util.GenKeyPair(alg)
@@ -45,28 +92,6 @@ func TestCosignerVerifier(t *testing.T) {
 
 	pkt, err := mocks.GenerateMockPKToken(t, signer, alg)
 	require.NoError(t, err)
-
-	fakeIssuer := "https://example.com"
-	kid := "1234"
-	cosignerClaims := pktoken.CosignerClaims{
-		Issuer:      fakeIssuer,
-		KeyID:       kid,
-		Algorithm:   cos.Alg,
-		AuthID:      "none",
-		AuthTime:    time.Now().Unix(),
-		IssuedAt:    time.Now().Unix(),
-		Expiration:  time.Now().Add(time.Hour).Unix(),
-		RedirectURI: "none",
-		Nonce:       "test-nonce",
-		Typ:         "COS",
-	}
-
-	cosToken, err := cos.Cosign(pkt, cosignerClaims)
-	require.NoError(t, err, "failed cosign PK Token")
-	require.NotNil(t, cosToken, "cosign signature is nil")
-
-	err = pkt.AddSignature(cosToken, pktoken.COS)
-	require.NoError(t, err, "failed to add cosign signature to pk token")
 
 	mockPublicKeyFinder := func(ctx context.Context, issuer string) ([]byte, error) {
 		keySet := jwk.NewSet()
@@ -86,11 +111,40 @@ func TestCosignerVerifier(t *testing.T) {
 		return json.MarshalIndent(keySet, "", "  ")
 	}
 
-	cosVerifier := cosigner.NewCosignerVerifier(fakeIssuer, cosigner.CosignerVerifierOpts{
+	allowedRedirectURIs := []string{allowedURI}
+	cosVerifier := cosigner.NewCosignerVerifier(issuer, cosigner.CosignerVerifierOpts{
 		DiscoverPublicKey: &discover.PublicKeyFinder{
 			JwksFunc: mockPublicKeyFinder,
 		},
+		AllowedRedirectURIs: allowedRedirectURIs,
 	})
-	err = cosVerifier.VerifyCosigner(context.Background(), pkt)
-	require.NoError(t, err, "failed to verify cosigned pk token")
+
+	for _, tc := range testCases {
+		t.Run(tc.redirectURI, func(t *testing.T) {
+			cosToken, err := cos.Cosign(pkt, pktoken.CosignerClaims{
+				Issuer:      issuer,
+				KeyID:       kid,
+				Algorithm:   cos.Alg,
+				AuthID:      "none",
+				AuthTime:    time.Now().Unix(),
+				IssuedAt:    time.Now().Unix(),
+				Expiration:  time.Now().Add(time.Hour).Unix(),
+				RedirectURI: tc.redirectURI,
+				Nonce:       "test-nonce",
+				Typ:         "COS",
+			})
+			require.NoError(t, err, "failed cosign PK Token")
+			require.NotNil(t, cosToken, "cosign signature is nil")
+
+			err = pkt.AddSignature(cosToken, pktoken.COS)
+			require.NoError(t, err, "failed to add cosign signature to pk token")
+
+			err = cosVerifier.VerifyCosigner(context.Background(), pkt)
+			if tc.expError != "" {
+				require.ErrorContains(t, err, tc.expError)
+			} else {
+				require.NoError(t, err, "failed to verify cosigned pk token")
+			}
+		})
+	}
 }

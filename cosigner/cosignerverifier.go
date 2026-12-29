@@ -19,6 +19,9 @@ package cosigner
 import (
 	"context"
 	"fmt"
+	"net/netip"
+	"net/url"
+	"slices"
 	"time"
 
 	"github.com/lestrrat-go/jwx/v3/jwa"
@@ -38,6 +41,10 @@ type CosignerVerifierOpts struct {
 	Strict *bool
 	// Allows users to set custom function for discovering public key of Cosigner
 	DiscoverPublicKey *discover.PublicKeyFinder
+	// AllowedRedirectURIs lists the redirect URIs to trust in addition to
+	// loopback ones. The redirect URI in the cosigner signature must match an
+	// entry exactly.
+	AllowedRedirectURIs []string
 }
 
 func NewCosignerVerifier(issuer string, options CosignerVerifierOpts) *DefaultCosignerVerifier {
@@ -45,6 +52,8 @@ func NewCosignerVerifier(issuer string, options CosignerVerifierOpts) *DefaultCo
 		issuer:  issuer,
 		options: options,
 	}
+
+	v.options.AllowedRedirectURIs = slices.Clone(options.AllowedRedirectURIs)
 
 	// If no custom DiscoverPublicKey function is set, set default
 	if v.options.DiscoverPublicKey == nil {
@@ -81,6 +90,10 @@ func (v *DefaultCosignerVerifier) VerifyCosigner(ctx context.Context, pkt *pktok
 
 	if v.issuer != header.Issuer {
 		return fmt.Errorf("cosigner issuer (%s) doesn't match expected issuer (%s)", header.Issuer, v.issuer)
+	}
+
+	if err := v.checkRedirectURI(header.RedirectURI); err != nil {
+		return err
 	}
 
 	wasCached, err := v.tryVerifyCosigner(ctx, pkt, header, true)
@@ -120,4 +133,37 @@ func (v *DefaultCosignerVerifier) tryVerifyCosigner(ctx context.Context, pkt *pk
 	_, err = jws.Verify(pkt.CosToken, jwsPubkey)
 
 	return keyRecord.WasCached, err
+}
+
+// checkRedirectURI returns an error unless the redirect URI is a loopback URI or
+// is in AllowedRedirectURIs. A cosigner sends the authcode to any redirect URI the
+// client asks for and records it in its signature. If the verifier trusted any
+// redirect URI, an attacker could start an auth session for its own key, have the
+// user authenticate and receive the authcode.
+func (v *DefaultCosignerVerifier) checkRedirectURI(redirectURI string) error {
+	if slices.Contains(v.options.AllowedRedirectURIs, redirectURI) {
+		return nil
+	}
+	uri, err := url.Parse(redirectURI)
+	if err != nil {
+		return fmt.Errorf("invalid redirect URI in cosigner signature: %w", err)
+	}
+	if uri.Scheme != "http" && uri.Scheme != "https" {
+		return fmt.Errorf("redirect URI (%s) in cosigner signature must use http or https", redirectURI)
+	}
+	if uri.User != nil {
+		return fmt.Errorf("redirect URI (%s) in cosigner signature must not contain user information", redirectURI)
+	}
+	if !isLoopbackHost(uri.Hostname()) {
+		return fmt.Errorf("redirect URI (%s) in cosigner signature is not a loopback URI and is not in AllowedRedirectURIs", redirectURI)
+	}
+	return nil
+}
+
+func isLoopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.IsLoopback()
 }

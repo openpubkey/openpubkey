@@ -238,7 +238,7 @@ The claims in a COS signature are:
 * iat - Issued at time of this signature. May differ from auth_time because of refresh. (unix epoch)
 * iss - Issuer, the cosigner which issued this signature. This can be used to look up the cosigner JWKS URI to get this cosigner's public keys.
 * nonce - Nonce supplied by the user. This should not match the nonce in the payload.
-* ruri - Redirect URI that was used by the cosigner to send the client-instance the auth_code.
+* ruri - Redirect URI that was used by the cosigner to send the client-instance the auth_code. A cosigner accepts any redirect URI, so verifiers must check that they trust it. By default OpenPubkey verifiers only trust loopback redirect URIs, such as `http://127.0.0.1:1234/callback`. A verifier can trust others by listing them in `AllowedRedirectURIs`.
 
 ## Types of PK Tokens
 
