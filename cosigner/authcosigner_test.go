@@ -18,7 +18,6 @@ package cosigner_test
 
 import (
 	"context"
-	"crypto"
 	"crypto/rand"
 	"fmt"
 	"testing"
@@ -63,6 +62,13 @@ func TestInitAuth(t *testing.T) {
 	require.ErrorContains(t, err, "failed to verify sig")
 	require.ErrorContains(t, err, "invalid byte sequence")
 	require.Empty(t, authID2)
+
+	// Regression test: a message of null used to cause a panic
+	nullSig, err := pkt.NewSignedMessage([]byte("null"), signer)
+	require.NoError(t, err)
+	authID3, err := cos.InitAuth(t.Context(), pkt, nullSig)
+	require.ErrorContains(t, err, "signed message is for wrong cosigner")
+	require.Empty(t, authID3)
 }
 
 func TestRedeemAuthcode(t *testing.T) {
@@ -84,47 +90,52 @@ func TestRedeemAuthcode(t *testing.T) {
 	diffSigner, err := util.GenKeyPair(alg)
 	require.NoError(t, err, "failed to generate key pair")
 
-	diffPkt, err := mocks.GenerateMockPKToken(t, diffSigner, alg)
-	require.NoError(t, err, "failed to generate mock PK Token")
-
 	tests := []struct {
-		pkt       *pktoken.PKToken
-		signer    crypto.Signer
-		wantError bool
+		name         string
+		signAuthcode func(authcode string) ([]byte, error)
+		expError     string
 	}{
-		{pkt: pkt, signer: signer, wantError: false},
-		{pkt: pkt, signer: diffSigner, wantError: true},
-		{pkt: diffPkt, signer: diffSigner, wantError: false},
-		{pkt: diffPkt, signer: signer, wantError: true},
+		{name: "happy case",
+			signAuthcode: func(authcode string) ([]byte, error) {
+				return cosP.SignAuthcode(pkt, authcode, signer)
+			}},
+		{name: "signed by another key",
+			signAuthcode: func(authcode string) ([]byte, error) {
+				return cosP.SignAuthcode(pkt, authcode, diffSigner)
+			},
+			expError: "error verifying sig"},
+		{name: "wrong message",
+			signAuthcode: func(authcode string) ([]byte, error) {
+				pktHash, err := pkt.Hash()
+				require.NoError(t, err)
+				return pkt.SignToken(signer, alg, map[string]any{"typ": "osm", "kid": pktHash, "ra": authcode})
+			},
+			expError: "unexpected cosigner authcode message payload"},
 	}
 
-	for i, tc := range tests {
-		initAuthMsgJson, _, err := cosP.CreateInitAuthSig(redirectURI)
-		require.NoError(t, err, "test %d: CreateInitAuthSig err: %v", i+1, err)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// Always start a valid session, only redeeming the authcode varies
+			initAuthMsgJson, _, err := cosP.CreateInitAuthSig(redirectURI)
+			require.NoError(t, err)
+			sig, err := pkt.NewSignedMessage(initAuthMsgJson, signer)
+			require.NoError(t, err)
+			authID, err := cos.InitAuth(t.Context(), pkt, sig)
+			require.NoError(t, err)
+			authcode, err := cos.NewAuthcode(authID)
+			require.NoError(t, err)
 
-		sig, err := tc.pkt.NewSignedMessage(initAuthMsgJson, tc.signer)
-		require.NoError(t, err, "test %d: NewSignedMessage err: %v", i+1, err)
-
-		authID, err := cos.InitAuth(context.Background(), tc.pkt, sig)
-		if !tc.wantError {
-			require.NoError(t, err, "test %d: expected: nil, got: %v", i+1, err)
-		}
-
-		authcode, err := cos.NewAuthcode(authID)
-		if !tc.wantError {
-			require.NoError(t, err, "test %d: NewAuthcode err: %v", i+1, err)
-		}
-
-		acSig, err := cosP.SignAuthcode(tc.pkt, authcode, tc.signer)
-		require.NoError(t, err, "test %d: expected: nil, got: %v", i+1, err)
-
-		cosSig, err := cos.RedeemAuthcode(acSig)
-		if tc.wantError {
-			require.Error(t, err, "test %d: expected error, got: %v", i+1, err)
-		} else {
-			require.NoError(t, err, "test %d: expected: nil, got: %v", i+1, err)
-			require.NotNil(t, cosSig, "test %d: expected not nil, got: %v", i+1, cosSig)
-		}
+			acSig, err := tc.signAuthcode(authcode)
+			require.NoError(t, err)
+			cosSig, err := cos.RedeemAuthcode(acSig)
+			if tc.expError != "" {
+				require.ErrorContains(t, err, tc.expError)
+				require.Empty(t, cosSig)
+			} else {
+				require.NoError(t, err)
+				require.NotEmpty(t, cosSig)
+			}
+		})
 	}
 }
 

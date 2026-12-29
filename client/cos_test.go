@@ -168,26 +168,47 @@ func TestRequestTokenDoesNotSignAuthcodeAsMessage(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	redirCh := make(chan string, 1)
-	done := make(chan struct{})
+	done := make(chan error, 1)
 	go func() {
-		defer close(done)
 		// Fails because the server never returns a cosigner signature
-		_, _ = cosP.RequestToken(ctx, signer, pkt, redirCh)
+		_, err := cosP.RequestToken(ctx, signer, pkt, redirCh)
+		done <- err
 	}()
 
-	initAuthURI, err := url.Parse(<-redirCh)
+	var redirect string
+	select {
+	case redirect = <-redirCh:
+	case err := <-done:
+		t.Fatalf("RequestToken returned before publishing its redirect: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	initAuthURI, err := url.Parse(redirect)
 	require.NoError(t, err)
 	initAuthMsg, err := pkt.VerifySignedMessage([]byte(initAuthURI.Query().Get("sig1")))
 	require.NoError(t, err)
 	var msg msgs.InitMFAAuth
 	require.NoError(t, json.Unmarshal(initAuthMsg, &msg))
 
-	resp, err := http.Get(msg.RedirectUri + "?authcode=" + url.QueryEscape(maliciousAuthcode))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, msg.RedirectUri+"?authcode="+url.QueryEscape(maliciousAuthcode), nil)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
-	<-done
+	select {
+	case err := <-done:
+		require.Error(t, err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
 
-	signedMsg, err := pkt.VerifySignedMessage([]byte(<-authcodeSigCh))
+	var signature string
+	select {
+	case signature = <-authcodeSigCh:
+	default:
+		t.Fatal("the callback completed without a redemption request")
+	}
+	signedMsg, err := pkt.VerifySignedMessage([]byte(signature))
 	require.NoError(t, err)
 	require.Equal(t, "cosigner-authcode", string(signedMsg))
 }

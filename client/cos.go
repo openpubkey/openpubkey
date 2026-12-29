@@ -224,7 +224,7 @@ func (c *CosignerProvider) SignAuthcode(pkt *pktoken.PKToken, authcode string, s
 			return nil, err
 		}
 	}
-	return jws.Sign([]byte("cosigner-authcode"), jws.WithKey(alg, signer, jws.WithProtectedHeaders(protected)))
+	return jws.Sign([]byte(msgs.AuthcodePayload), jws.WithKey(alg, signer, jws.WithProtectedHeaders(protected)))
 }
 
 func (c *CosignerProvider) authcodeURI(sig2 []byte) (string, error) {

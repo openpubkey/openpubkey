@@ -67,7 +67,7 @@ func (c *AuthCosigner) InitAuth(ctx context.Context, pkt *pktoken.PKToken, sig [
 	if err != nil {
 		return "", fmt.Errorf("failed to verify sig: %w", err)
 	}
-	var initMFAAuth *msgs.InitMFAAuth
+	var initMFAAuth msgs.InitMFAAuth
 	if err := json.Unmarshal(msg, &initMFAAuth); err != nil {
 		return "", fmt.Errorf("failed to parse InitMFAAuth message: %w", err)
 	} else if initMFAAuth.Issuer != c.Issuer {
@@ -78,11 +78,8 @@ func (c *AuthCosigner) InitAuth(ctx context.Context, pkt *pktoken.PKToken, sig [
 		return "", fmt.Errorf("timestamp (%d) in InitMFAAuth message too far in the future, current time is (%d)", initMFAAuth.TimeSigned, time.Now().Unix())
 	} else if err := c.PktVerifier.VerifyPKToken(ctx, pkt); err != nil {
 		return "", fmt.Errorf("failed to verify PK Token: %w", err)
-	} else if authID, err := c.AuthStateStore.CreateNewAuthSession(pkt, initMFAAuth.RedirectUri, initMFAAuth.Nonce); err != nil {
-		return "", err
-	} else {
-		return authID, nil
 	}
+	return c.AuthStateStore.CreateNewAuthSession(pkt, initMFAAuth.RedirectUri, initMFAAuth.Nonce)
 }
 
 func (c *AuthCosigner) NewAuthcode(authID string) (string, error) {
@@ -102,17 +99,19 @@ func (c *AuthCosigner) RedeemAuthcode(sig []byte) ([]byte, error) {
 		return nil, fmt.Errorf("missing authcode in ra protected header: %w", err)
 	}
 
-	// We need redemption to be inside of our mutexes to ensure the same authcode can't be redeemed if requested at the same moment
-	if authState, authID, err := c.AuthStateStore.RedeemAuthcode(authcode); err != nil {
+	// The store consumes the code atomically before signature verification.
+	authState, authID, err := c.AuthStateStore.RedeemAuthcode(authcode)
+	if err != nil {
 		return nil, err
-	} else {
-		pkt := authState.Pkt
-		_, err := pkt.VerifySignedMessage(sig) // We check this after redeeming the authcode, so can't try the same correct authcode twice
-		if err != nil {
-			return nil, fmt.Errorf("error verifying sig: %w", err)
-		}
-		return c.IssueSignature(pkt, authState, authID)
 	}
+	payload, err := authState.Pkt.VerifySignedMessage(sig)
+	if err != nil {
+		return nil, fmt.Errorf("error verifying sig: %w", err)
+	}
+	if string(payload) != msgs.AuthcodePayload {
+		return nil, fmt.Errorf("unexpected cosigner authcode message payload")
+	}
+	return c.IssueSignature(authState.Pkt, authState, authID)
 }
 
 func (c *AuthCosigner) IssueSignature(pkt *pktoken.PKToken, authState AuthState, authID string) ([]byte, error) {
