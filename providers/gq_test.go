@@ -56,6 +56,7 @@ func TestGQ(t *testing.T) {
 		cicHash         string
 		wrongAlg        bool
 		wrongKid        bool
+		nullHeaders     bool
 		expError        string
 	}{
 		{name: "happy case (nonce commit)",
@@ -75,6 +76,11 @@ func TestGQ(t *testing.T) {
 			tokenCommitType: CommitTypesEnum.GQ_BOUND,
 			wrongKid:        true,
 			expError:        "no matching public key found for kid wrong-kid",
+		},
+		{name: "ID Token headers are null",
+			tokenCommitType: CommitTypesEnum.NONCE_CLAIM,
+			nullHeaders:     true,
+			expError:        "expected a JSON object, got null",
 		},
 		{name: "cicHash set but not GQ bound",
 			tokenCommitType: CommitTypesEnum.GQ_BOUND,
@@ -107,6 +113,10 @@ func TestGQ(t *testing.T) {
 			if tc.wrongKid {
 				protected := util.Base64EncodeForJWT([]byte(`{"alg": "RS256","kid": "wrong-kid","typ": "JWT"}`))
 				idToken = []byte(string(protected) + ".e30.ZmFrZXNpZw")
+			}
+
+			if tc.nullHeaders {
+				idToken = []byte(string(util.Base64EncodeForJWT([]byte("null"))) + ".e30.ZmFrZXNpZw")
 			}
 
 			gqToken, err := createGQTokenAllParams(context.Background(), idToken, op, tc.cicHash, tc.gqCommitment)

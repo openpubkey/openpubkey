@@ -447,6 +447,13 @@ func TestRejectUnexpectedAlg(t *testing.T) {
 	idTokenBadAlgPh := []byte(fmt.Sprintf("%s.%s.%s", wrongAlgPh, payloadBase64, "bad"))
 	err = pv.VerifyIDToken(context.Background(), idTokenBadAlgPh, cic)
 	require.Error(t, err)
+
+	// Regression test: GQ256 with original headers of null used to cause a panic
+	nullHeaders := util.Base64EncodeForJWT([]byte("null"))
+	gqNullPh := util.Base64EncodeForJWT([]byte(fmt.Sprintf(`{"alg":"GQ256","kid":"%s","typ":"JWT"}`, nullHeaders)))
+	idTokenGqNull := []byte(fmt.Sprintf("%s.%s.%s", gqNullPh, payloadBase64, "bad"))
+	err = pv.VerifyIDToken(context.Background(), idTokenGqNull, cic)
+	require.ErrorContains(t, err, "expected a JSON object, got null")
 }
 
 func TestGQCommitmentArrayAudReturnsError(t *testing.T) {

@@ -413,15 +413,9 @@ func originalTokenHeaders(token []byte) (jws.Headers, error) {
 		return nil, fmt.Errorf("malformatted PK token headers: %w", err)
 	}
 
-	origHeaders, err := util.Base64DecodeForJWT(origHeadersB64)
-	if err != nil {
-		return nil, fmt.Errorf("error decoding original token headers: %w", err)
-	}
-
 	headers := jws.NewHeaders()
-	err = json.Unmarshal(origHeaders, &headers)
-	if err != nil {
-		return nil, fmt.Errorf("error parsing segment: %w", err)
+	if err := oidc.ParseJWTSegment(origHeadersB64, &headers); err != nil {
+		return nil, fmt.Errorf("invalid original token headers: %w", err)
 	}
 
 	return headers, nil
