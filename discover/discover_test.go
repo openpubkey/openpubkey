@@ -1340,6 +1340,14 @@ func TestByTokenSharedKidUsesOriginalAlgOfGQToken(t *testing.T) {
 	require.ErrorContains(t, err, "is published for alg RS256 (published for: PS256)", "A GQ token needs a key published for RS256")
 }
 
+func TestByTokenRejectsGQTokenWithNullOriginalHeaders(t *testing.T) {
+	finder := &PublicKeyFinder{JwksFunc: NewMockJwksSource(jwksOf()).Fetch}
+	protected := util.Base64EncodeForJWT([]byte(`{"alg":"GQ256","kid":"` + string(util.Base64EncodeForJWT([]byte("null"))) + `"}`))
+
+	_, err := finder.ByToken(t.Context(), "testIssuer", []byte(string(protected)+".e30.ZmFrZXNpZw"), false)
+	require.ErrorContains(t, err, "expected a JSON object, got null")
+}
+
 func TestByTokenRejectsES256KeyOnOtherCurve(t *testing.T) {
 	issuer := "testIssuer"
 	p384Key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)

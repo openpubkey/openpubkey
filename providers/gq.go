@@ -20,7 +20,6 @@ import (
 	"context"
 	"crypto"
 	"crypto/rsa"
-	"encoding/json"
 	"fmt"
 
 	"github.com/lestrrat-go/jwx/v3/jwk"
@@ -50,22 +49,16 @@ func createGQTokenAllParams(ctx context.Context, idToken []byte, op OpenIdProvid
 		return nil, fmt.Errorf("error splitting compact ID Token: %w", err)
 	}
 
-	// TODO: We should create a util function for extracting headers from tokens
-	headersJson, err := util.Base64DecodeForJWT(headersB64)
-	if err != nil {
-		return nil, fmt.Errorf("error base64 decoding ID Token headers: %w", err)
-	}
 	headers := jws.NewHeaders()
-	err = json.Unmarshal(headersJson, &headers)
-	if err != nil {
+	if err := oidc.ParseJWTSegment(headersB64, &headers); err != nil {
 		// If unmarshaling fails due to unknown algorithm, try to extract alg from raw JSON
 		var rawHeaders map[string]interface{}
-		if json.Unmarshal(headersJson, &rawHeaders) == nil {
+		if oidc.ParseJWTSegment(headersB64, &rawHeaders) == nil {
 			if algStr, ok := rawHeaders["alg"].(string); ok {
 				return nil, fmt.Errorf("gq signatures require ID Token have signed with an RSA key, ID Token alg was (%s)", algStr)
 			}
 		}
-		return nil, fmt.Errorf("error unmarshalling ID Token headers: %w", err)
+		return nil, fmt.Errorf("error parsing ID Token headers: %w", err)
 	}
 
 	alg, ok := headers.Algorithm()

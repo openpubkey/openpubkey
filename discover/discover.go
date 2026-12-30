@@ -23,7 +23,6 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rsa"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -36,6 +35,7 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/openpubkey/openpubkey/jose"
+	"github.com/openpubkey/openpubkey/oidc"
 	"github.com/openpubkey/openpubkey/util"
 
 	oidcclient "github.com/zitadel/oidc/v3/pkg/client"
@@ -277,15 +277,9 @@ func (f *PublicKeyFinder) ByToken(ctx context.Context, issuer string, token []by
 	}
 	keyID, _ := headers.KeyID()
 	if headersAlg.String() == jose.GQ256 {
-		origHeadersJson, err := util.Base64DecodeForJWT([]byte(keyID))
-		if err != nil {
-			return emptyPkr, fmt.Errorf("error base64 decoding GQ kid: %w", err)
-		}
-
 		// If GQ then replace the GQ headers with the original headers
-		err = json.Unmarshal(origHeadersJson, &headers)
-		if err != nil {
-			return emptyPkr, fmt.Errorf("error unmarshalling GQ kid to original headers: %w", err)
+		if err := oidc.ParseJWTSegment([]byte(keyID), &headers); err != nil {
+			return emptyPkr, fmt.Errorf("error parsing GQ kid as original headers: %w", err)
 		}
 		// Extract the kid from the original headers after unmarshaling
 		keyID, _ = headers.KeyID()
