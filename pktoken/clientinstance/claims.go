@@ -26,9 +26,9 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/lestrrat-go/jwx/v3/jwa"
-	"github.com/lestrrat-go/jwx/v3/jwk"
-	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v4/jwa"
+	"github.com/lestrrat-go/jwx/v4/jwk"
+	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/openpubkey/openpubkey/internal/jwx"
 	"github.com/openpubkey/openpubkey/jose"
 	"github.com/openpubkey/openpubkey/oidc"
@@ -109,10 +109,9 @@ func ParseClaims(protected map[string]any) (*Claims, error) {
 	if alg != upkAlg {
 		return nil, fmt.Errorf(`provided "alg" value different from algorithm provided in "upk" jwk`)
 	}
-	// Export to any first, then convert to the appropriate concrete type
-	// This is necessary because jwk.Export needs to know the concrete type
-	var pubKeyAny any
-	if err := jwk.Export(upkjwk, &pubKeyAny); err != nil {
+	// Export to any first, the algorithm determines the concrete type below
+	pubKeyAny, err := jwk.Export[any](upkjwk)
+	if err != nil {
 		return nil, fmt.Errorf("failed to extract public key from JWK: %w", err)
 	}
 

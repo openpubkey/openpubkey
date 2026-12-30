@@ -26,8 +26,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lestrrat-go/jwx/v3/jwa"
-	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v4/jwa"
+	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/openpubkey/openpubkey/oidc"
 	"github.com/openpubkey/openpubkey/util"
 	"github.com/stretchr/testify/require"
@@ -472,8 +472,7 @@ func getClaimInProtected(claimKey string, token []byte) (any, bool, error) {
 		return nil, false, err
 	}
 
-	var claimValue string
-	err = headers.Get(claimKey, &claimValue)
+	claimValue, err := jws.Get[string](headers, claimKey)
 	if err != nil {
 		// swallow error and communicate via bool instead
 		return nil, false, nil //nolint:nilerr // error is intentionally discarded

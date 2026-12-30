@@ -29,7 +29,7 @@ import (
 	mathrand "math/rand"
 	"time"
 
-	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v4/jwk"
 	"github.com/openpubkey/openpubkey/discover"
 	"github.com/openpubkey/openpubkey/oidc"
 	"golang.org/x/exp/maps"

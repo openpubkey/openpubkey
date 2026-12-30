@@ -19,7 +19,7 @@ package testutils
 import (
 	"testing"
 
-	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v4/jwk"
 	"github.com/openpubkey/openpubkey/jose"
 	"github.com/openpubkey/openpubkey/util"
 	"github.com/stretchr/testify/require"
@@ -47,7 +47,7 @@ func TestNewTestKeyPairs(t *testing.T) {
 			jwkKey, err := jwk.ParseKey(jwkJson)
 			require.NoError(t, err)
 
-			jwkKey2, err := jwk.Import(signer)
+			jwkKey2, err := jwk.Import[jwk.Key](signer)
 			require.NoError(t, err)
 			require.Equal(t, jwkKey, jwkKey2)
 		})

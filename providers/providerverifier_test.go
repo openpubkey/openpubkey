@@ -34,9 +34,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lestrrat-go/jwx/v3/jwa"
-	"github.com/lestrrat-go/jwx/v3/jwk"
-	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v4/jwa"
+	"github.com/lestrrat-go/jwx/v4/jwk"
+	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/openpubkey/openpubkey/discover"
 	"github.com/openpubkey/openpubkey/gq"
 	"github.com/openpubkey/openpubkey/pktoken/clientinstance"
@@ -677,7 +677,7 @@ func TestAudClaimPrefixArrayAudReturnsError(t *testing.T) {
 // last two reuse the mock OP's kids, so they precede its real keys.
 var undecodableJwksEntries = []string{
 	`{"kty":"EC","crv":"P-256","x":"MKBCTNIcKUSDii11ySs3526iD6aTuMHLsPj6tQXJRx4","y":"4Etl6SRW2YiLUrN5vfvVHuhp7xqOsmKAjSr0tHtjWWE","alg":"ES256","kid":"broken-ec"}`,
-	`{"kty":"AKP","alg":"ML-DSA-44","pub":"AAAA","kid":"kid-0"}`,
+	`{"kty":"FUTURE","alg":"FUTURE-1","pub":"AAAA","kid":"kid-0"}`,
 	`{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlnw-vv-DE0Ts","alg":"Ed99999","kid":"kid-1"}`,
 }
 

@@ -21,7 +21,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/openpubkey/openpubkey/oidc"
 	"github.com/openpubkey/openpubkey/providers/mocks"
 	"github.com/openpubkey/openpubkey/util"
@@ -74,8 +74,7 @@ func TestGitlabSimpleRequest(t *testing.T) {
 	headers := jws.NewHeaders()
 	err = json.Unmarshal(headerJson, &headers)
 	require.NoError(t, err)
-	var cicHash2 string
-	err = headers.Get("cic", &cicHash2)
+	cicHash2, err := jws.Get[string](headers, "cic")
 	require.NoError(t, err, "unexpected error when reading CIC in GQ ID Token")
 
 	require.Equal(t, string(cicHash), cicHash2, "cic hash in jwt header should match cic supplied")

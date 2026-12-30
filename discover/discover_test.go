@@ -23,6 +23,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
@@ -35,9 +36,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lestrrat-go/jwx/v3/jwa"
-	"github.com/lestrrat-go/jwx/v3/jwk"
-	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v4/jwa"
+	"github.com/lestrrat-go/jwx/v4/jwk"
+	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/openpubkey/openpubkey/gq"
 	"github.com/openpubkey/openpubkey/util"
 	"github.com/stretchr/testify/require"
@@ -229,7 +230,7 @@ func TestPublicKeyFinder(t *testing.T) {
 	}
 
 	for i := range publicKeys {
-		jwk, err := jwk.Import(publicKeys[i])
+		jwk, err := jwk.Import[jwk.Key](publicKeys[i])
 		require.NoError(t, err)
 		jkt, err := jwk.Thumbprint(crypto.SHA256)
 		require.NoError(t, err)
@@ -309,7 +310,7 @@ func TestByTokenWhenOnePublicKey(t *testing.T) {
 	}
 
 	for i := range publicKeys {
-		jwk, err := jwk.Import(publicKeys[i])
+		jwk, err := jwk.Import[jwk.Key](publicKeys[i])
 		require.NoError(t, err)
 		jkt, err := jwk.Thumbprint(crypto.SHA256)
 		require.NoError(t, err)
@@ -378,7 +379,7 @@ func TestGQTokens(t *testing.T) {
 	}
 
 	for i := range publicKeys {
-		jwk, err := jwk.Import(publicKeys[i])
+		jwk, err := jwk.Import[jwk.Key](publicKeys[i])
 		require.NoError(t, err)
 		jkt, err := jwk.Thumbprint(crypto.SHA256)
 		require.NoError(t, err)
@@ -954,14 +955,14 @@ func TestParseJwksRetainsUndecodableEntries(t *testing.T) {
 	// The broken entry stays addressable by its kid, but exports no key
 	broken, ok := jwks.LookupKeyID("broken-ec")
 	require.True(t, ok, "The retained entry should keep its kid")
-	var brokenPub any
-	require.Error(t, jwk.Export(broken, &brokenPub), "A retained entry must not export a usable key")
+	_, err = jwk.Export[any](broken)
+	require.Error(t, err, "A retained entry must not export a usable key")
 
 	// The good key remains fully usable
 	good, ok := jwks.LookupKeyID("good-es256")
 	require.True(t, ok)
-	var pub any
-	require.NoError(t, jwk.Export(good, &pub))
+	pub, err := jwk.Export[any](good)
+	require.NoError(t, err)
 	require.IsType(t, &ecdsa.PublicKey{}, pub)
 }
 
@@ -972,8 +973,8 @@ func TestParseJwksAcceptsOkpKeyWithEd25519Alg(t *testing.T) {
 
 	key, ok := jwks.LookupKeyID("ed25519-as-alg")
 	require.True(t, ok)
-	var pub any
-	require.NoError(t, jwk.Export(key, &pub))
+	pub, err := jwk.Export[any](key)
+	require.NoError(t, err)
 	require.IsType(t, ed25519.PublicKey{}, pub)
 }
 
@@ -1041,7 +1042,10 @@ func TestByKeyIDResolvesOkpKeyWithEd25519Alg(t *testing.T) {
 
 const goodEs256JwksEntry = `{"kty":"EC","crv":"P-256","x":"7pyPlY0DYYm78D-BugKXrNDxXn2NfOibB-wV3IMGBRg","y":"i_A-q4Sbk1nIDFJobjyOkrMvcinsacTWFa8bL8BfOLs","alg":"ES256","kid":"good-es256","use":"sig"}`
 
-func TestByKeyIDWithEntriesJwxCannotDecode(t *testing.T) {
+func TestByKeyIDWithUnusableEntries(t *testing.T) {
+	mldsaKey, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	require.NoError(t, err)
+
 	testCases := []struct {
 		name     string
 		entry    string
@@ -1049,9 +1053,9 @@ func TestByKeyIDWithEntriesJwxCannotDecode(t *testing.T) {
 		expError string
 	}{
 		{name: "unknown key type",
-			entry:    `{"kty":"AKP","alg":"ML-DSA-44","pub":"AAAA","kid":"bad"}`,
+			entry:    `{"kty":"FUTURE","alg":"FUTURE-1","pub":"AAAA","kid":"bad"}`,
 			kid:      "bad",
-			expError: "invalid key type from JSON (AKP)"},
+			expError: "invalid key type from JSON (FUTURE)"},
 		{name: "unknown alg on a known key type",
 			entry:    `{"kty":"RSA","n":"xmlLIdOgNutTVqp1OjhWlpdJpKofW6CBsV4BtKH1fYagLexPWe2FGKgUdl8YbD25ty7xnCy7NAOLaJjmcH7jvKBChbH4jnSeZqFjURjtDmP4vN4sMyayDg-7F3iYNHRduoenDOWsVpWn201zTIgV5-hyfJVJEYs6zN8eCI-PCmud0BeI5cDUI-mPrN8weH3upi6V7PYUeQgxtMLhVWTLl1AYAr0LXt_hJhlgCQFhaVgkPjuEQr76CroCXJn2NkdbOcFH1yIax83OssaLtfzcr6X9cy_meYW2peGYkgjw3xUPYjYR8TrabRWwlTVBheXTaL-bz3eW81lIQL3qChxGaw","e":"AQAB","alg":"RS999","kid":"bad"}`,
 			kid:      "bad",
@@ -1060,6 +1064,10 @@ func TestByKeyIDWithEntriesJwxCannotDecode(t *testing.T) {
 			entry:    `{"kty":"RSA","n":"1z7H3pupnByazSiPAZquWgicfDHChB-3OnWKSxz49zKZbAjAc9ioMf-M5c5uZGbJ-4EcokGiBWj_2SBBkGmVit7r02NneQPmu8JkRHjbN7A5d3_aepa_KkcdgSN7dOMGi-4Dlj1uOGE7mT7mYvZ60vHZZha4jW_AEBPyQ9tJOyk","e":"AQAB","alg":"RS256","kid":"bad"}`,
 			kid:      "bad",
 			expError: "rsa modulus too small"},
+		{name: "ML-DSA key",
+			entry:    publicJwkEntry(t, mldsaKey.PublicKey(), "ML-DSA-44", "bad"),
+			kid:      "bad",
+			expError: "unsupported algorithm: ML-DSA-44"},
 	}
 
 	for _, tc := range testCases {
@@ -1105,7 +1113,7 @@ func jwksOf(entries ...string) []byte {
 	return []byte(`{"keys":[` + strings.Join(entries, ",") + `]}`)
 }
 
-const unknownKtyEntrySharedKid = `{"kty":"AKP","alg":"ML-DSA-44","pub":"AAAA","kid":"shared"}`
+const unknownKtyEntrySharedKid = `{"kty":"FUTURE","alg":"FUTURE-1","pub":"AAAA","kid":"shared"}`
 
 func TestByKeyIDSharedKidSkipsUnusableEntry(t *testing.T) {
 	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -1129,7 +1137,7 @@ func TestByKeyIDSharedKidSkipsUnusableEntry(t *testing.T) {
 			require.NoError(t, err, "An unusable entry must not hide a usable key with the same kid")
 			require.Equal(t, ecKey.Public(), pubkeyRecord.PublicKey)
 			require.Contains(t, warnings.String(), `kid "shared": skipping unusable key`)
-			require.Contains(t, warnings.String(), "invalid key type from JSON (AKP)")
+			require.Contains(t, warnings.String(), "invalid key type from JSON (FUTURE)")
 		})
 	}
 }
@@ -1143,7 +1151,7 @@ func TestByKeyIDSharedKidAllUnusable(t *testing.T) {
 	finder := &PublicKeyFinder{JwksFunc: NewMockJwksSource(jwks).Fetch}
 
 	_, err = finder.ByKeyID(context.Background(), "testIssuer", "shared", false)
-	require.ErrorContains(t, err, "invalid key type from JSON (AKP)")
+	require.ErrorContains(t, err, "invalid key type from JSON (FUTURE)")
 	require.ErrorContains(t, err, "rsa modulus too small")
 }
 
@@ -1277,7 +1285,7 @@ func TestByKeyIDWithoutKidCountsOnlyUsableKeys(t *testing.T) {
 	require.NoError(t, err)
 	otherEcKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	unknownKtyEntry := `{"kty":"AKP","alg":"ML-DSA-44","pub":"AAAA"}`
+	unknownKtyEntry := `{"kty":"FUTURE","alg":"FUTURE-1","pub":"AAAA"}`
 
 	testCases := []struct {
 		name     string
@@ -1295,7 +1303,7 @@ func TestByKeyIDWithoutKidCountsOnlyUsableKeys(t *testing.T) {
 			expError: "no matching public key found for kid "},
 		{name: "only an unusable entry",
 			jwks:     jwksOf(unknownKtyEntry),
-			expError: "invalid key type from JSON (AKP)"},
+			expError: "invalid key type from JSON (FUTURE)"},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

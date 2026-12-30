@@ -31,9 +31,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lestrrat-go/jwx/v3/jwa"
-	"github.com/lestrrat-go/jwx/v3/jwk"
-	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v4/jwa"
+	"github.com/lestrrat-go/jwx/v4/jwk"
+	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/openpubkey/openpubkey/jose"
 	"github.com/openpubkey/openpubkey/oidc"
 	"github.com/openpubkey/openpubkey/util"
@@ -52,8 +52,8 @@ func publicKeyRecordFromJWK(key jwk.Key, issuer string, wasCached bool) (*Public
 	// Let jwx handle the key extraction generically
 	// NOTE: this will pass through private keys as well as public keys
 	var pkr = &PublicKeyRecord{WasCached: wasCached}
-	var pubKey any
-	if err := jwk.Export(key, &pubKey); err != nil {
+	pubKey, err := jwk.Export[any](key)
+	if err != nil {
 		return pkr, fmt.Errorf("failed to decode public key: %w", err)
 	}
 

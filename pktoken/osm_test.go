@@ -21,9 +21,9 @@ import (
 	"crypto/rsa"
 	"testing"
 
-	"github.com/lestrrat-go/jwx/v3/jwa"
-	"github.com/lestrrat-go/jwx/v3/jwk"
-	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v4/jwa"
+	"github.com/lestrrat-go/jwx/v4/jwk"
+	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/stretchr/testify/require"
 )
 
@@ -33,7 +33,7 @@ func TestVerifySignedMessage_TypOverride(t *testing.T) {
 	require.NoError(t, err)
 
 	// Convert RSA public key to JWK and set "alg" to RS256
-	jwkKey, err := jwk.Import(&key.PublicKey)
+	jwkKey, err := jwk.Import[jwk.Key](&key.PublicKey)
 	require.NoError(t, err)
 
 	err = jwkKey.Set(jwk.AlgorithmKey, jwa.RS256())
