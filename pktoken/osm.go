@@ -21,8 +21,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/lestrrat-go/jwx/v3/jwk"
-	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v4/jwk"
+	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/openpubkey/openpubkey/internal/jwx"
 )
 
@@ -114,8 +114,7 @@ func (p *PKToken) VerifySignedMessage(osm []byte, options ...OptionFunc) ([]byte
 	protected := message.Signatures()[0].ProtectedHeaders()
 
 	// Verify typ header matches expected value from options
-	var typ string
-	err = protected.Get("typ", &typ)
+	typ, err := jws.Get[string](protected, "typ")
 	if err != nil {
 		return nil, fmt.Errorf("missing required header `typ`: %w", err)
 	}
@@ -128,7 +127,7 @@ func (p *PKToken) VerifySignedMessage(osm []byte, options ...OptionFunc) ([]byte
 	if !ok {
 		return nil, fmt.Errorf("missing algorithm header")
 	}
-	jwkKey, err := jwk.Import(cic.PublicKey())
+	jwkKey, err := jwk.Import[jwk.Key](cic.PublicKey())
 	if err != nil {
 		return nil, err
 	}
@@ -144,8 +143,7 @@ func (p *PKToken) VerifySignedMessage(osm []byte, options ...OptionFunc) ([]byte
 	}
 
 	// Verify kid header matches hash of pktoken
-	var kid string
-	err = protected.Get("kid", &kid)
+	kid, err := jws.Get[string](protected, "kid")
 	if err != nil {
 		return nil, fmt.Errorf("missing required header `kid`: %w", err)
 	}

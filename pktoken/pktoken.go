@@ -23,8 +23,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lestrrat-go/jwx/v3/jwa"
-	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v4/jws"
 
 	"github.com/openpubkey/openpubkey/internal/jwx"
 	"github.com/openpubkey/openpubkey/jose"
@@ -239,8 +238,7 @@ func (p *PKToken) AddSignature(token []byte, sigType SignatureType) error {
 
 	if sigType == CIC || sigType == COS {
 		protected := signature.ProtectedHeaders()
-		var sigTypeFound string
-		err := protected.Get(jws.TypeKey, &sigTypeFound)
+		sigTypeFound, err := jws.Get[string](protected, jws.TypeKey)
 		if err != nil {
 			return fmt.Errorf("error getting 'typ' claim from protected headers: %w", err)
 		}
@@ -268,9 +266,8 @@ func (p *PKToken) AddSignature(token []byte, sigType SignatureType) error {
 // ProviderAlgorithm returns the algorithm from the provider signature's protected headers.
 // The boolean is false when the header is missing.
 func (p *PKToken) ProviderAlgorithm() (jose.KeyAlgorithm, bool) {
-	var alg jwa.SignatureAlgorithm
-	err := p.Op.ProtectedHeaders().Get(jws.AlgorithmKey, &alg)
-	if err != nil {
+	alg, ok := p.Op.ProtectedHeaders().Algorithm()
+	if !ok {
 		return "", false
 	}
 	return jwx.ToJoseAlgorithm(alg), true
@@ -391,9 +388,8 @@ func (p *PKToken) UnmarshalJSON(data []byte) error {
 
 		protected := signature.ProtectedHeaders()
 		var sigType SignatureType
-		var typeHeader string
 
-		if err := protected.Get(jws.TypeKey, &typeHeader); err == nil {
+		if typeHeader, err := jws.Get[string](protected, jws.TypeKey); err == nil {
 			sigType = SignatureType(typeHeader)
 			if strings.EqualFold(typeHeader, "at+jwt") {
 				// RFC 9068 access token JWTs; treat as OIDC tokens for OpenPubKey.

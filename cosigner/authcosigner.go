@@ -23,7 +23,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/openpubkey/openpubkey/cosigner/msgs"
 	"github.com/openpubkey/openpubkey/jose"
 	"github.com/openpubkey/openpubkey/pktoken"
@@ -97,8 +97,8 @@ func (c *AuthCosigner) RedeemAuthcode(sig []byte) ([]byte, error) {
 	if len(msg.Signatures()) != 1 {
 		return nil, fmt.Errorf("expected one signature, received %d", len(msg.Signatures()))
 	}
-	var authcode string
-	if err := msg.Signatures()[0].ProtectedHeaders().Get("ra", &authcode); err != nil {
+	authcode, err := jws.Get[string](msg.Signatures()[0].ProtectedHeaders(), "ra")
+	if err != nil {
 		return nil, fmt.Errorf("missing authcode in ra protected header: %w", err)
 	}
 

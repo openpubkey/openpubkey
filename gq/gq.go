@@ -24,14 +24,16 @@ import (
 	"math/bits"
 
 	"filippo.io/bigmod"
-	"github.com/lestrrat-go/jwx/v3/jwa"
-	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v4/jwa"
+	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/openpubkey/openpubkey/jose"
 	"golang.org/x/crypto/sha3"
 )
 
 func init() {
-	jwa.RegisterSignatureAlgorithm(jwa.NewSignatureAlgorithm(jose.GQ256))
+	if err := jwa.RegisterSignatureAlgorithm(jwa.NewSignatureAlgorithm(jose.GQ256)); err != nil {
+		panic(fmt.Errorf("failed to register GQ256: %w", err))
+	}
 }
 
 type OptsStruct struct {

@@ -25,7 +25,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v4/jwa"
+	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/openpubkey/openpubkey/client"
 	"github.com/openpubkey/openpubkey/discover"
 	"github.com/openpubkey/openpubkey/jose"
@@ -523,8 +524,7 @@ func TestGQCommitment(t *testing.T) {
 				require.ErrorContains(t, err, tc.expError)
 			} else {
 				require.NoError(t, err)
-				var cicHash string
-				err := pkt.Op.ProtectedHeaders().Get("cic", &cicHash)
+				cicHash, err := jws.Get[string](pkt.Op.ProtectedHeaders(), "cic")
 				if tc.gqCommitment == false {
 					require.Error(t, err)
 					require.Empty(t, cicHash)

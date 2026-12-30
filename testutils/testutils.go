@@ -23,8 +23,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/lestrrat-go/jwx/v3/jwa"
-	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v4/jwa"
+	"github.com/lestrrat-go/jwx/v4/jwk"
 	"github.com/stretchr/testify/require"
 )
 
@@ -52,17 +52,15 @@ func DeterministicTestKeyPair(t *testing.T, alg string) crypto.Signer {
 		kp, err := jwk.ParseKey([]byte(es256keyPairJSON))
 		require.NoError(t, err)
 
-		var privKey ecdsa.PrivateKey
-		err = jwk.Export(kp, &privKey)
+		privKey, err := jwk.Export[*ecdsa.PrivateKey](kp)
 		require.NoError(t, err)
 
-		return &privKey
+		return privKey
 	case jwa.EdDSA().String():
 		kp, err := jwk.ParseKey([]byte(ed25519keyPairJSON))
 		require.NoError(t, err)
 
-		var privKey ed25519.PrivateKey
-		err = jwk.Export(kp, &privKey)
+		privKey, err := jwk.Export[ed25519.PrivateKey](kp)
 		require.NoError(t, err)
 
 		return &privKey
@@ -75,7 +73,7 @@ func DeterministicTestKeyPair(t *testing.T, alg string) crypto.Signer {
 // NewTestKeyPairs is used for creating JSON representations of JWKs for tests.
 // This is how we generate the embedded JWKs for our unittests.
 func NewTestKeyPairs(t *testing.T, signer crypto.Signer) []byte {
-	privJWK, err := jwk.Import(signer)
+	privJWK, err := jwk.Import[jwk.Key](signer)
 	require.NoError(t, err)
 
 	jwkJson, err := json.MarshalIndent(privJWK, "", "  ")

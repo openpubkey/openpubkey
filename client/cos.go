@@ -31,7 +31,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/openpubkey/openpubkey/cosigner/msgs"
 	"github.com/openpubkey/openpubkey/internal/jwx"
 	"github.com/openpubkey/openpubkey/pktoken"
@@ -253,8 +253,7 @@ func (c *CosignerProvider) ValidateCos(cosSig []byte, expectedNonce string, expe
 	}
 
 	ph := cosSigParsed.Signatures()[0].ProtectedHeaders()
-	var nonceRet string
-	err = ph.Get("nonce", &nonceRet)
+	nonceRet, err := jws.Get[string](ph, "nonce")
 	if err != nil {
 		return fmt.Errorf("nonce not set in Cosigner signature protected header")
 	}
@@ -263,8 +262,7 @@ func (c *CosignerProvider) ValidateCos(cosSig []byte, expectedNonce string, expe
 		return fmt.Errorf("incorrect nonce set in Cosigner signature")
 	}
 
-	var ruriRet string
-	err = ph.Get("ruri", &ruriRet)
+	ruriRet, err := jws.Get[string](ph, "ruri")
 	if err != nil {
 		return fmt.Errorf("ruri (redirect URI) not set in Cosigner signature protected header")
 	}
@@ -273,8 +271,7 @@ func (c *CosignerProvider) ValidateCos(cosSig []byte, expectedNonce string, expe
 		return fmt.Errorf("unexpected ruri (redirect URI) set in Cosigner signature, got %s expected %s", ruriRet, expectedRedirectURI)
 	}
 
-	var issRet string
-	err = ph.Get("iss", &issRet)
+	issRet, err := jws.Get[string](ph, "iss")
 	if err != nil {
 		return fmt.Errorf("iss (Cosigner Issuer) not set in Cosigner signature protected header")
 	}

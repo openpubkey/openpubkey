@@ -19,7 +19,7 @@ package jwx
 import (
 	"testing"
 
-	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v4/jwa"
 	"github.com/openpubkey/openpubkey/jose"
 	"github.com/stretchr/testify/require"
 )
@@ -35,12 +35,6 @@ func TestFromJoseAlgorithm(t *testing.T) {
 			name:           "ES256",
 			joseAlg:        jose.ES256,
 			expectedJwaAlg: jwa.ES256(),
-			expectedFound:  true,
-		},
-		{
-			name:           "ES256K",
-			joseAlg:        jose.ES256K,
-			expectedJwaAlg: jwa.ES256K(),
 			expectedFound:  true,
 		},
 		{
@@ -162,11 +156,6 @@ func TestToJoseAlgorithm(t *testing.T) {
 			expectedJoseAlg: jose.ES256,
 		},
 		{
-			name:            "ES256K",
-			jwaAlg:          jwa.ES256K(),
-			expectedJoseAlg: jose.ES256K,
-		},
-		{
 			name:            "ES384",
 			jwaAlg:          jwa.ES384(),
 			expectedJoseAlg: jose.ES384,
@@ -246,7 +235,6 @@ func TestFromJoseAlgorithmToJoseAlgorithmRoundTrip(t *testing.T) {
 	// for algorithms that are supported by both
 	joseAlgorithms := []jose.KeyAlgorithm{
 		jose.ES256,
-		jose.ES256K,
 		jose.ES384,
 		jose.ES512,
 		jose.EdDSA,

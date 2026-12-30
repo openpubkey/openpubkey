@@ -19,7 +19,7 @@ package jwx
 import (
 	"fmt"
 
-	"github.com/lestrrat-go/jwx/v3/jws"
+	"github.com/lestrrat-go/jwx/v4/jws"
 )
 
 func HeadersAsMap(headers jws.Headers) (map[string]any, error) {
@@ -28,8 +28,8 @@ func HeadersAsMap(headers jws.Headers) (map[string]any, error) {
 		return headersMap, nil
 	}
 	for _, key := range headers.Keys() {
-		var value any
-		if err := headers.Get(key, &value); err != nil {
+		value, err := jws.Get[any](headers, key)
+		if err != nil {
 			return nil, fmt.Errorf("get value for %s: %w", key, err)
 		}
 		headersMap[key] = value
