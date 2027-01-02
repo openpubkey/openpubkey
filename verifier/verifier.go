@@ -84,6 +84,15 @@ func WithCosignerVerifiers(verifiers ...CosignerVerifier) VerifierOpts {
 	}
 }
 
+// WithMaxSignatures sets how many signatures a PK Token given to VerifyCompact
+// can have, instead of pktoken.DefaultMaxSignatures.
+func WithMaxSignatures(maxSignatures int) VerifierOpts {
+	return func(v *Verifier) error {
+		v.maxSignatures = maxSignatures
+		return nil
+	}
+}
+
 type Check func(*Verifier, *pktoken.PKToken) error
 
 func GQOnly() Check {
@@ -111,6 +120,7 @@ type Verifier struct {
 	// Sets the default expiration policy to use
 	defaultExpirationPolicy *ExpirationPolicy
 	requireRefreshedIDToken bool
+	maxSignatures           int
 }
 
 func New(verifier ProviderVerifier, options ...VerifierOpts) (*Verifier, error) {
@@ -125,6 +135,7 @@ func NewFromMany(verifiers []ProviderVerifier, options ...VerifierOpts) (*Verifi
 		// and instead have tokens expire after 24 hours so that
 		// users don't have log back in every hour.
 		defaultExpirationPolicy: &ExpirationPolicies.MAX_AGE_24HOURS,
+		maxSignatures:           pktoken.DefaultMaxSignatures,
 	}
 
 	for _, verifier := range verifiers {
@@ -145,19 +156,34 @@ func NewFromMany(verifiers []ProviderVerifier, options ...VerifierOpts) (*Verifi
 	return v, nil
 }
 
+// VerifyCompact verifies a compact PK Token and returns it without the parts that
+// were not verified: a refreshed ID Token that the expiration policy doesn't use,
+// and a cosigner signature if there are no cosigner verifiers.
+//
+// extraChecks: Caller can specify additional rules to enforce on the PK Token (optional parameter)
+func (v *Verifier) VerifyCompact(ctx context.Context, pktCom []byte, extraChecks ...Check) (*pktoken.PKToken, error) {
+	pkt, err := pktoken.NewFromCompact(pktCom, pktoken.WithMaxSignatures(v.maxSignatures))
+	if err != nil {
+		return nil, err
+	}
+	if err := v.verify(ctx, pkt, true, extraChecks...); err != nil {
+		return nil, err
+	}
+	return pkt, nil
+}
+
 // Verifies whether a PK token is valid and matches all expected claims.
 //
-// extraChecks: Allows for optional specification of additional checks
+// extraChecks: Caller can specify additional rules to enforce on the PK Token (optional parameter)
 func (v *Verifier) VerifyPKToken(
 	ctx context.Context,
 	pkt *pktoken.PKToken,
 	extraChecks ...Check,
 ) error {
-	// Don't even bother doing anything if the user's isn't valid
-	if err := verifyCicSignature(pkt); err != nil {
-		return fmt.Errorf("error verifying client signature on PK Token: %w", err)
-	}
+	return v.verify(ctx, pkt, false, extraChecks...)
+}
 
+func (v *Verifier) verify(ctx context.Context, pkt *pktoken.PKToken, removeUnverified bool, extraChecks ...Check) error {
 	issuer, err := pkt.Issuer()
 	if err != nil {
 		return err
@@ -174,7 +200,7 @@ func (v *Verifier) VerifyPKToken(
 
 	cic, err := pkt.GetCicValues()
 	if err != nil {
-		return err
+		return fmt.Errorf("error verifying client signature on PK Token: %w", err)
 	}
 
 	// The verifiers for the issuer are tried in registration order,
@@ -194,6 +220,12 @@ func (v *Verifier) VerifyPKToken(
 			return errs[0]
 		}
 		return fmt.Errorf("PK Token rejected by all %d provider verifiers for issuer %s: %w", len(errs), issuer, errors.Join(errs...))
+	}
+
+	// The client chose its own key and can make verifying with it slow, so only
+	// do this once the OP has signed an ID Token that commits to that key
+	if err := verifyCicSignature(pkt); err != nil {
+		return fmt.Errorf("error verifying client signature on PK Token: %w", err)
 	}
 
 	expirationPolicy := *v.defaultExpirationPolicy
@@ -222,6 +254,8 @@ func (v *Verifier) VerifyPKToken(
 				return err
 			}
 		}
+	} else if removeUnverified {
+		pkt.FreshIDToken = nil
 	}
 
 	if len(v.cosigners) > 0 {
@@ -256,6 +290,8 @@ func (v *Verifier) VerifyPKToken(
 				}
 			}
 		}
+	} else if removeUnverified {
+		pkt.Cos, pkt.CosToken = nil, nil
 	}
 	// Cycles through any provided additional checks and returns the first error, if any.
 	for _, check := range extraChecks {

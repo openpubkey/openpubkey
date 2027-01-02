@@ -86,6 +86,21 @@ func bothOrders(t *testing.T, a, b verifier.ProviderVerifier, f func(t *testing.
 	}
 }
 
+// verifyBoth checks that VerifyPKToken and VerifyCompact give the same result, and returns it.
+func verifyBoth(t *testing.T, v *verifier.Verifier, pkt *pktoken.PKToken) error {
+	t.Helper()
+	pktCom, err := pkt.Compact()
+	require.NoError(t, err)
+	_, compactErr := v.VerifyCompact(context.Background(), pktCom)
+	err = v.VerifyPKToken(context.Background(), pkt)
+	if err == nil {
+		require.NoError(t, compactErr)
+	} else {
+		require.EqualError(t, compactErr, err.Error())
+	}
+	return err
+}
+
 func TestSameIssuer_TwoClientIDs(t *testing.T) {
 	a, _ := newNonceProvider(t, "client-a")
 	b, _ := newNonceProvider(t, "client-b")
@@ -95,8 +110,8 @@ func TestSameIssuer_TwoClientIDs(t *testing.T) {
 	// The two mocks have different signing keys, so each token is accepted
 	// by exactly one verifier and rejected by the other.
 	bothOrders(t, a, b, func(t *testing.T, v *verifier.Verifier) {
-		require.NoError(t, v.VerifyPKToken(context.Background(), pktA))
-		require.NoError(t, v.VerifyPKToken(context.Background(), pktB))
+		require.NoError(t, verifyBoth(t, v, pktA))
+		require.NoError(t, verifyBoth(t, v, pktB))
 	})
 }
 
@@ -108,7 +123,7 @@ func TestSameIssuer_RejectedByAll(t *testing.T) {
 
 	v, err := verifier.NewFromMany([]verifier.ProviderVerifier{a, b})
 	require.NoError(t, err)
-	err = v.VerifyPKToken(context.Background(), pktC)
+	err = verifyBoth(t, v, pktC)
 	require.ErrorContains(t, err, "rejected by all 2 provider verifiers")
 	require.ErrorContains(t, err, "client-a") // both underlying errors are reported
 	require.ErrorContains(t, err, "client-b")
@@ -128,8 +143,8 @@ func TestSameIssuer_PerVerifierExpiration(t *testing.T) {
 
 	// The policy that applies is the accepting verifier's own.
 	bothOrders(t, never, oidc, func(t *testing.T, v *verifier.Verifier) {
-		require.NoError(t, v.VerifyPKToken(context.Background(), pktA), "client-a is NEVER_EXPIRE")
-		err := v.VerifyPKToken(context.Background(), pktB)
+		require.NoError(t, verifyBoth(t, v, pktA), "client-a is NEVER_EXPIRE")
+		err := verifyBoth(t, v, pktB)
 		require.ErrorContains(t, err, "the ID token has expired (exp = 1)", "client-b is OIDC")
 	})
 }
@@ -141,8 +156,8 @@ func TestSameIssuer_BrowserAndCI(t *testing.T) {
 	pktCI := authWith(t, ci)
 
 	bothOrders(t, browser, ci, func(t *testing.T, v *verifier.Verifier) {
-		require.NoError(t, v.VerifyPKToken(context.Background(), pktBrowser))
-		require.NoError(t, v.VerifyPKToken(context.Background(), pktCI))
+		require.NoError(t, verifyBoth(t, v, pktBrowser))
+		require.NoError(t, verifyBoth(t, v, pktCI))
 	})
 }
 
@@ -196,7 +211,7 @@ func TestSameIssuer_ImpostorRejectedByBoth(t *testing.T) {
 	})
 
 	bothOrders(t, browser, ci, func(t *testing.T, v *verifier.Verifier) {
-		err := v.VerifyPKToken(context.Background(), impostor)
+		err := verifyBoth(t, v, impostor)
 		require.ErrorContains(t, err, "rejected by all 2 provider verifiers")
 		require.ErrorContains(t, err, "commitment claim", "browser verifier: wrong commitment type")
 		require.ErrorContains(t, err, "must be prefixed by", "CI verifier: audience lacks the GQ prefix")

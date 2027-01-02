@@ -18,10 +18,14 @@ package verifier_test
 
 import (
 	"context"
+	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,7 +33,9 @@ import (
 	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/openpubkey/openpubkey/client"
 	"github.com/openpubkey/openpubkey/discover"
+	"github.com/openpubkey/openpubkey/gq"
 	"github.com/openpubkey/openpubkey/jose"
+	"github.com/openpubkey/openpubkey/pktoken"
 	pktoken_mocks "github.com/openpubkey/openpubkey/pktoken/mocks"
 	"github.com/openpubkey/openpubkey/providers"
 	"github.com/openpubkey/openpubkey/providers/mocks"
@@ -427,7 +433,7 @@ func TestCICSignature(t *testing.T) {
 
 			tokenOpts := &pktoken_mocks.MockPKTokenOpts{
 				GQSign:         false,
-				CommitType:     providers.CommitTypesEnum.NONCE_CLAIM,
+				CommitType:     tc.commitType,
 				CorrectCicHash: true,
 				CorrectCicSig:  tc.correctCicSig,
 			}
@@ -548,4 +554,182 @@ func TestGQCommitment(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestVerifyCompact(t *testing.T) {
+	issuer := "issuer-provider"
+	clientID := "verifier"
+
+	ops := []struct {
+		alg        string
+		gqSign     bool
+		opSigError string
+	}{
+		{alg: "RS256", opSigError: "signature verification failed"},
+		{alg: "RS256", gqSign: true, opSigError: "error verifying OP GQ signature"},
+		{alg: "ES256", opSigError: "signature verification failed"},
+	}
+	for _, op := range ops {
+		provider, backend, err := NewMockOpenIdProvider(op.gqSign, issuer, op.alg, clientID, map[string]any{"aud": clientID})
+		require.NoError(t, err)
+		opkClient, err := client.New(provider)
+		require.NoError(t, err)
+		pkt, err := opkClient.Auth(context.Background())
+		require.NoError(t, err)
+		rePkt, err := opkClient.Refresh(context.Background())
+		require.NoError(t, err)
+		refreshed, err := rePkt.Compact()
+		require.NoError(t, err)
+
+		opProtected, payload, opSig := splitToken(pkt.OpToken)
+		cicProtected, _, cicSig := splitToken(pkt.CicToken)
+		b64 := base64.RawURLEncoding.EncodeToString
+		badSig := b64([]byte("bad signature"))
+		cos := b64([]byte(`{"alg":"ES256","typ":"COS"}`))
+		cosWithIss := b64([]byte(`{"alg":"ES256","typ":"COS","iss":"https://cosigner.example","kid":"k","eid":"e","auth_time":1,"iat":1,"exp":2,"ruri":"http://localhost","nonce":"n"}`))
+		unknownTyp := b64([]byte(`{"alg":"RS256","typ":"unknown"}`))
+		opAndCic := []string{opProtected, opSig, cicProtected, cicSig}
+		sevenCos := slices.Repeat([]string{cos, badSig}, 7)
+		compact := func(segments ...string) []byte {
+			return []byte(strings.Join(append([]string{payload}, segments...), ":"))
+		}
+
+		// signed returns a compact PK Token with this payload, signed by the OP and the client
+		opKey, keyID, _ := backend.RandomSigningKey()
+		signed := func(payload string) []byte {
+			return signCompact(t, opkClient, pkt, payload, op.alg, opKey, keyID, op.gqSign)
+		}
+
+		testCases := []struct {
+			name     string
+			pktCom   []byte
+			opts     []verifier.VerifierOpts
+			checks   []verifier.Check
+			expError string
+			// Parts that VerifyCompact leaves out because nothing verified them
+			expNoRefreshed bool
+			expNoCos       bool
+		}{
+			{name: "valid", pktCom: compact(opAndCic...)},
+			{name: "valid with the CIC first", pktCom: compact(cicProtected, cicSig, opProtected, opSig)},
+			{name: "refreshed ID Token", pktCom: refreshed,
+				opts: []verifier.VerifierOpts{verifier.RequireRefreshedIDToken()}},
+			{name: "refreshed ID Token used by the expiration policy", pktCom: refreshed,
+				opts: []verifier.VerifierOpts{verifier.WithExpirationPolicy(verifier.ExpirationPolicies.OIDC_REFRESHED)}},
+			{name: "refreshed ID Token that isn't verified", pktCom: refreshed, expNoRefreshed: true,
+				opts: []verifier.VerifierOpts{verifier.WithExpirationPolicy(verifier.ExpirationPolicies.NEVER_EXPIRE)}},
+			{name: "forged refreshed ID Token that isn't verified", pktCom: append(compact(opAndCic...), ".e30.e30.AAAA"...), expNoRefreshed: true},
+			{name: "cosigner signature that isn't verified", pktCom: compact(append([]string{cos, badSig}, opAndCic...)...), expNoCos: true},
+			{name: "cosigner signature that is verified", pktCom: compact(append([]string{cosWithIss, badSig}, opAndCic...)...),
+				opts: []verifier.VerifierOpts{verifier.WithCosignerVerifiers(acceptingCosigner{})}},
+			{name: "missing refreshed ID Token", pktCom: compact(opAndCic...),
+				opts: []verifier.VerifierOpts{verifier.RequireRefreshedIDToken()}, expError: "no refreshed ID Token set"},
+			{name: "expired", pktCom: signed(`{"iss":"issuer-provider","aud":"verifier","exp":1,"nonce":"NONCE"}`),
+				opts: []verifier.VerifierOpts{verifier.WithExpirationPolicy(verifier.ExpirationPolicies.OIDC)}, expError: "the ID token has expired"},
+			{name: "missing required cosigner signature", pktCom: compact(opAndCic...),
+				opts: []verifier.VerifierOpts{verifier.WithCosignerVerifiers(strictCosigner{})}, expError: "missing required cosigner signature"},
+			{name: "extra check fails", pktCom: compact(opAndCic...),
+				checks: []verifier.Check{func(*verifier.Verifier, *pktoken.PKToken) error { return errors.New("extra check") }}, expError: "extra check"},
+
+			{name: "bad OP signature", pktCom: compact(opProtected, badSig, cicProtected, cicSig), expError: op.opSigError},
+			// The client chooses its key, so it must not be used before the OP's signature is checked
+			{name: "bad OP and client signatures", pktCom: compact(opProtected, badSig, cicProtected, badSig), expError: op.opSigError},
+			{name: "bad OP signature after a good one", pktCom: compact(append(opAndCic[:4:4], opProtected, badSig)...), expError: op.opSigError},
+			{name: "bad client signature", pktCom: compact(opProtected, opSig, cicProtected, badSig), expError: "error verifying client signature"},
+			{name: "bad client signature after a good one", pktCom: compact(append(opAndCic[:4:4], cicProtected, badSig)...), expError: "error verifying client signature"},
+			{name: "no OP signature", pktCom: compact(cicProtected, cicSig), expError: `type "oidc" or "oidc_gq" is required`},
+			{name: "no client signature", pktCom: compact(opProtected, opSig), expError: `type "cic" is required`},
+			{name: "unknown signature type", pktCom: compact(append([]string{unknownTyp, badSig}, opAndCic...)...), expError: "unrecognized signature type"},
+			{name: "malformed protected header", pktCom: compact(append([]string{"!", badSig}, opAndCic...)...), expError: "error parsing protected"},
+
+			{name: "too many signatures", pktCom: compact(append(sevenCos, opAndCic...)...), expError: "got 9, at most 8 are allowed"},
+			{name: "raised maximum number of signatures", pktCom: compact(append(sevenCos, opAndCic...)...), expNoCos: true,
+				opts: []verifier.VerifierOpts{verifier.WithMaxSignatures(9)}},
+
+			{name: "unknown issuer", pktCom: signed(`{"iss":"other-issuer","aud":"verifier","nonce":"NONCE"}`), expError: "unrecognized issuer: other-issuer"},
+			{name: "no issuer", pktCom: signed(`{"aud":"verifier","nonce":"NONCE"}`), expError: "unrecognized issuer: "},
+			{name: "another client ID", pktCom: signed(`{"iss":"issuer-provider","aud":"other","nonce":"NONCE"}`), expError: "audience does not contain clientID"},
+			{name: "another client's nonce", pktCom: signed(`{"iss":"issuer-provider","aud":"verifier","nonce":"other"}`), expError: "commitment claim doesn't match"},
+			{name: "issuer changes after the one used to choose the provider",
+				pktCom: signed(`{"iss":"issuer-provider","aud":"verifier","nonce":"NONCE","iss":"other-issuer"}`), expError: "unrecognized issuer: other-issuer"},
+
+			{name: "unparsable payload", pktCom: signed(`{"iss":"issuer-provider","aud":"verifier",!`), expError: "error parsing payload"},
+		}
+		for _, tc := range testCases {
+			t.Run(fmt.Sprintf("%s, %s, GQ=%t", tc.name, op.alg, op.gqSign), func(t *testing.T) {
+				pktVerifier, err := verifier.New(provider, tc.opts...)
+				require.NoError(t, err)
+				verified, err := pktVerifier.VerifyCompact(context.Background(), tc.pktCom, tc.checks...)
+				if tc.expError != "" {
+					require.ErrorContains(t, err, tc.expError)
+					require.Nil(t, verified)
+				} else {
+					require.NoError(t, err)
+				}
+
+				// Parsing first and then verifying must give the same result
+				parsed, parseErr := pktoken.NewFromCompact(tc.pktCom, pktoken.WithMaxSignatures(9))
+				if parseErr == nil {
+					parseErr = pktVerifier.VerifyPKToken(context.Background(), parsed, tc.checks...)
+				}
+				if tc.expError == "" {
+					require.NoError(t, parseErr)
+					if tc.expNoRefreshed {
+						require.NotNil(t, parsed.FreshIDToken)
+						parsed.FreshIDToken = nil
+					}
+					if tc.expNoCos {
+						require.NotNil(t, parsed.CosToken)
+						parsed.Cos, parsed.CosToken = nil, nil
+					}
+					require.Equal(t, parsed, verified)
+				} else if tc.name != "too many signatures" {
+					require.Error(t, parseErr)
+				}
+			})
+		}
+	}
+}
+
+type strictCosigner struct{}
+
+func (strictCosigner) Issuer() string { return "https://cosigner.example" }
+func (strictCosigner) Strict() bool   { return true }
+func (strictCosigner) VerifyCosigner(context.Context, *pktoken.PKToken) error {
+	return errors.New("unexpected cosigner signature")
+}
+
+type acceptingCosigner struct{ strictCosigner }
+
+func (acceptingCosigner) VerifyCosigner(context.Context, *pktoken.PKToken) error { return nil }
+
+func splitToken(token []byte) (protected string, payload string, signature string) {
+	parts := strings.Split(string(token), ".")
+	return parts[0], parts[1], parts[2]
+}
+
+// signCompact returns a compact PK Token with this payload, signed by opKey and
+// the client. NONCE in the payload is replaced with the commitment to the client's key.
+func signCompact(t *testing.T, opkClient *client.OpkClient, pkt *pktoken.PKToken, payload string, alg string, opKey crypto.Signer, keyID string, gqSign bool) []byte {
+	cic, err := pkt.GetCicValues()
+	require.NoError(t, err)
+	cicHash, err := cic.Hash()
+	require.NoError(t, err)
+	payload = strings.ReplaceAll(payload, "NONCE", string(cicHash))
+
+	headers := jws.NewHeaders()
+	require.NoError(t, headers.Set(jws.KeyIDKey, keyID))
+	opAlg, ok := jwa.LookupSignatureAlgorithm(alg)
+	require.True(t, ok)
+	idToken, err := jws.Sign([]byte(payload), jws.WithKey(opAlg, opKey, jws.WithProtectedHeaders(headers)))
+	require.NoError(t, err)
+	if gqSign {
+		idToken, err = gq.GQ256SignJWT(opKey.Public().(*rsa.PublicKey), idToken)
+		require.NoError(t, err)
+	}
+	cicToken, err := cic.Sign(opkClient.GetSigner(), opkClient.GetAlg(), idToken)
+	require.NoError(t, err)
+	pktCom, err := pktoken.CompactPKToken([][]byte{idToken, cicToken}, nil)
+	require.NoError(t, err)
+	return pktCom
 }
