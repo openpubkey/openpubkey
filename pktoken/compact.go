@@ -23,6 +23,26 @@ import (
 	"github.com/openpubkey/openpubkey/oidc"
 )
 
+// DefaultMaxSignatures is how many signatures a compact PK Token can have by default.
+// Parsing copies the payload once per signature, so without a limit a small
+// token with a lot of signatures uses a lot of memory before anything is verified.
+const DefaultMaxSignatures = 8
+
+type compactOptions struct {
+	maxSignatures int
+}
+
+// CompactOpts configures how a compact PK Token is parsed.
+type CompactOpts func(*compactOptions)
+
+// WithMaxSignatures sets how many signatures a compact PK Token can have,
+// instead of DefaultMaxSignatures.
+func WithMaxSignatures(maxSignatures int) CompactOpts {
+	return func(o *compactOptions) {
+		o.maxSignatures = maxSignatures
+	}
+}
+
 // CompactPKToken creates a compact representation of a PK Token from a list of tokens
 func CompactPKToken(tokens [][]byte, freshIDToken []byte) ([]byte, error) {
 	if len(tokens) == 0 {
@@ -60,9 +80,20 @@ func CompactPKToken(tokens [][]byte, freshIDToken []byte) ([]byte, error) {
 	return pktCom, nil
 }
 
-// SplitCompactPKToken breaks a compact representation of a PK Token into its constituent tokens
-func SplitCompactPKToken(pktCom []byte) ([][]byte, []byte, error) {
+// SplitCompactPKToken breaks a compact representation of a PK Token into its constituent tokens.
+// It returns an error if there are more than DefaultMaxSignatures signatures, or
+// the number set with WithMaxSignatures.
+func SplitCompactPKToken(pktCom []byte, opts ...CompactOpts) ([][]byte, []byte, error) {
+	options := compactOptions{maxSignatures: DefaultMaxSignatures}
+	for _, applyOpt := range opts {
+		applyOpt(&options)
+	}
+
 	tokensBytes, freshIDToken, _ := bytes.Cut(pktCom, []byte("."))
+	// Each signature adds two segments: ":"Base64(protected)":"Base64(signature)
+	if numSignatures := bytes.Count(tokensBytes, []byte(":")) / 2; numSignatures > options.maxSignatures {
+		return nil, nil, fmt.Errorf("too many signatures in PK Token, got %d, at most %d are allowed", numSignatures, options.maxSignatures)
+	}
 	tokensParts := bytes.Split(tokensBytes, []byte(":"))
 
 	if freshIDToken != nil && len(bytes.Split(freshIDToken, []byte("."))) != 3 {

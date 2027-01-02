@@ -147,6 +147,10 @@ func TestFullFlow(t *testing.T) {
 	rp, err := verifier.New(op, verifier.WithCosignerVerifiers(cosVerifier))
 	require.NoError(t, err)
 	require.NoError(t, rp.VerifyPKToken(t.Context(), pkt))
+	pktCom, err := pkt.Compact()
+	require.NoError(t, err)
+	_, err = rp.VerifyCompact(t.Context(), pktCom)
+	require.NoError(t, err)
 }
 
 func TestBadCosSigTyp(t *testing.T) {

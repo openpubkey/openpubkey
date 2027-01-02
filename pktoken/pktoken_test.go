@@ -21,6 +21,7 @@ import (
 	"crypto"
 	_ "embed"
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -412,6 +413,7 @@ func TestNewFromCompact(t *testing.T) {
 	testCases := []struct {
 		name   string
 		tokens [][]byte
+		opts   []pktoken.CompactOpts
 		expErr string
 	}{
 		{name: "OP token only",
@@ -460,13 +462,33 @@ func TestNewFromCompact(t *testing.T) {
 				BuildToken(cicProtected, payload, "fakeSignature"),
 			},
 		},
+		{name: "default maximum number of signatures",
+			tokens: append(slices.Repeat([][]byte{BuildToken(opProtected, payload, "fakeSignature OP")}, 7),
+				BuildToken(cicProtected, payload, "fakeSignature")),
+		},
+		{name: "over the default maximum number of signatures",
+			tokens: append(slices.Repeat([][]byte{BuildToken(opProtected, payload, "fakeSignature OP")}, 8),
+				BuildToken(cicProtected, payload, "fakeSignature")),
+			expErr: "too many signatures in PK Token, got 9, at most 8 are allowed",
+		},
+		{name: "raised maximum number of signatures",
+			tokens: append(slices.Repeat([][]byte{BuildToken(opProtected, payload, "fakeSignature OP")}, 8),
+				BuildToken(cicProtected, payload, "fakeSignature")),
+			opts: []pktoken.CompactOpts{pktoken.WithMaxSignatures(9)},
+		},
+		{name: "lowered maximum number of signatures",
+			tokens: append(slices.Repeat([][]byte{BuildToken(opProtected, payload, "fakeSignature OP")}, 2),
+				BuildToken(cicProtected, payload, "fakeSignature")),
+			opts:   []pktoken.CompactOpts{pktoken.WithMaxSignatures(2)},
+			expErr: "too many signatures in PK Token, got 3, at most 2 are allowed",
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			pktCom, err := pktoken.CompactPKToken(tc.tokens, nil)
 			require.NoError(t, err)
 
-			pkt, err := pktoken.NewFromCompact(pktCom)
+			pkt, err := pktoken.NewFromCompact(pktCom, tc.opts...)
 			if tc.expErr != "" {
 				require.ErrorContains(t, err, tc.expErr)
 				require.Nil(t, pkt)

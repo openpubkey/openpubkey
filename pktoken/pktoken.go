@@ -84,20 +84,26 @@ func New(idToken []byte, cicToken []byte) (*PKToken, error) {
 	return pkt, nil
 }
 
-// NewFromCompact creates a PK Token from a compact representation
-func NewFromCompact(pktCom []byte) (*PKToken, error) {
-	tokens, freshIDToken, err := SplitCompactPKToken(pktCom)
+// NewFromCompact creates a PK Token from a compact representation.
+// Allows no more than 8 signatures by default, controlled by WithMaxSignatures
+// option.
+func NewFromCompact(pktCom []byte, opts ...CompactOpts) (*PKToken, error) {
+	tokens, freshIDToken, err := SplitCompactPKToken(pktCom, opts...)
 	if err != nil {
 		return nil, err
 	}
 	pkt := &PKToken{}
 
 	for _, token := range tokens {
-		parsedToken, err := oidc.NewJwt(token)
+		protected, _, _, err := oidc.SplitCompact(token)
 		if err != nil {
 			return nil, err
 		}
-		typ := parsedToken.GetSignature().GetProtectedClaims().Type
+		var header *oidc.ProtectedClaims
+		if err := oidc.ParseJWTSegment(protected, &header); err != nil {
+			return nil, fmt.Errorf("error parsing protected: %w", err)
+		}
+		typ := header.Type
 		if typ == "" {
 			// missing typ claim, assuming this is from the OIDC provider and set typ=OIDC=JWT
 			// Okta is known not to set the typ parameter on their ID Tokens
@@ -126,6 +132,11 @@ func NewFromCompact(pktCom []byte) (*PKToken, error) {
 	}
 	if pkt.Cic == nil {
 		return nil, fmt.Errorf(`at least one signature of type "cic" is required`)
+	}
+
+	// The tokens share one payload, so only parse it once
+	if _, err := oidc.NewJwt(pkt.OpToken); err != nil {
+		return nil, err
 	}
 
 	pkt.FreshIDToken = freshIDToken
